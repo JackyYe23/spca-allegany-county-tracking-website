@@ -16,6 +16,7 @@ const ENRICHMENT_CHECKLISTS = {
   "L2 Enrichment": ["Puzzle toys", "Training"],
 };
 import EQUIPMENT_OPTIONS from "../common/data/equipmentOptions";
+import AlertCreateForm from "../common/components/AlertCreateForm";
 
 const DRAFT_KEY = "dogActivity.draft";
 
@@ -213,6 +214,7 @@ function AddActivityModal({
   });
   const [expandedAnimalId, setExpandedAnimalId] = useState(null);
   const [showErrors, setShowErrors] = useState(false);
+  const [alertFormDogId, setAlertFormDogId] = useState(null);
   const updateDog = (dogId, changes) =>
     setSelectedAnimals((animals) =>
       animals.map((a) => (a.id === dogId ? { ...a, ...changes } : a))
@@ -1251,6 +1253,28 @@ function AddActivityModal({
                         </div>
                       )}
 
+                      <div className="activity-alert-create">
+                        <label className="activity-alert-toggle">
+                          <input
+                            type="checkbox"
+                            checked={alertFormDogId === dog.id}
+                            onChange={(event) =>
+                              setAlertFormDogId(event.target.checked ? dog.id : null)
+                            }
+                            disabled={isSubmitting}
+                            aria-label={`Create alert for ${dog.name}`}
+                          />
+                          <span>Create Alert</span>
+                        </label>
+                        {alertFormDogId === dog.id && (
+                          <AlertCreateForm
+                            initialDogName={dog.name}
+                            onCancel={() => setAlertFormDogId(null)}
+                            onSaved={() => setAlertFormDogId(null)}
+                          />
+                        )}
+                      </div>
+
                       {!usesTrainingRecord(dog) && (
                         <>
                       <label className="dog-pill-notes-label">
@@ -1306,6 +1330,7 @@ function AddActivityModal({
                           </>
                           )
                         )}
+
                     </div>
                   )}
                 </div>

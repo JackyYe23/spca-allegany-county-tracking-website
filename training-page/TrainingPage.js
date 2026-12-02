@@ -2,6 +2,7 @@ import React, { useEffect, useState } from "react";
 import "../common/styles/TrainingPage.css";
 
 import AddDataButton from "../common/components/AddDataButton";
+import DogActivityAlerts from "../common/components/DogActivityAlerts";
 import TrainingDataModal from "./TrainingDataModal";
 import spcaLogo from "../common/assets/spca-logo.png";
 
@@ -262,13 +263,16 @@ function TrainingPage({ onOpenDogActivity }) {
       <div className="decorative-header">
         <img src={spcaLogo} alt="SPCA Serving Allegany County" className="header-logo" />
         <span className="decorative-header-text">Training Section</span>
-        <button
-          type="button"
-          className="header-nav-button"
-          onClick={onOpenDogActivity}
-        >
-          Dog Activity
-        </button>
+        <div className="header-actions">
+          <button
+            type="button"
+            className="header-nav-button"
+            onClick={onOpenDogActivity}
+          >
+            Dog Activity
+          </button>
+          <DogActivityAlerts />
+        </div>
       </div>
 
       <AddDataButton onClick={() => setIsModalOpen(true)} />

@@ -3,6 +3,7 @@ import "../common/styles/TrainingPage.css";
 
 import AddActivityModal from "./AddActivityModal";
 import AddDataButton from "../common/components/AddDataButton";
+import DogActivityAlerts from "../common/components/DogActivityAlerts";
 import EXAMPLE_DOGS from "../common/data/exampleDogs";
 import spcaLogo from "../common/assets/spca-logo.png";
 
@@ -51,25 +52,9 @@ function readList(key) {
   }
 }
 
-// Names of dogs with no activity logged on this page for the given day
-function getDogsWithoutActivity(date) {
-  const dogsWithActivity = new Set(
-    readList(ACTIVITY_KEY)
-      .filter((session) => session.sessionDate === date)
-      .flatMap((session) =>
-      Array.isArray(session.animals)
-        ? session.animals.map((a) => a.name)
-        : [session.animalName]
-    )
-  );
-  return EXAMPLE_DOGS.filter((dog) => !dogsWithActivity.has(dog.name)).map(
-    (dog) => dog.name
-  );
-}
-
 function DogActivityPage({ onBack }) {
   const [isAddOpen, setIsAddOpen] = useState(false);
-  const [alertsOpen, setAlertsOpen] = useState(false);
+  const [unloggedDogsOpen, setUnloggedDogsOpen] = useState(false);
   const [activities, setActivities] = useState(() => readList(ACTIVITY_KEY));
   const [expandedKeys, setExpandedKeys] = useState([]);
   const [viewedDate, setViewedDate] = useState(getTodayISO);
@@ -81,9 +66,16 @@ function DogActivityPage({ onBack }) {
   const viewedActivities = activities
     .map((entry, index) => ({ entry, index }))
     .filter(({ entry }) => entry.sessionDate === viewedDate);
-
-  // Recalculated on every render, so the count updates after each save
-  const dogsWithoutActivity = getDogsWithoutActivity(viewedDate);
+  const loggedDogNames = new Set(
+    viewedActivities.flatMap(({ entry }) =>
+      Array.isArray(entry.animals)
+        ? entry.animals.map((animal) => animal.name)
+        : [entry.animalName]
+    )
+  );
+  const dogsWithoutActivity = EXAMPLE_DOGS.filter(
+    (dog) => !loggedDogNames.has(dog.name)
+  ).sort((a, b) => a.name.localeCompare(b.name));
 
   // Each dog gets its own entry, sharing the trainer, date and activity of the form
   const handleSaved = (sessionData) => {
@@ -126,56 +118,14 @@ function DogActivityPage({ onBack }) {
       <div className="decorative-header">
         <img src={spcaLogo} alt="SPCA Serving Allegany County" className="header-logo" />
         <span className="decorative-header-text">Dog Activity</span>
-        <button type="button" className="header-nav-button" onClick={onBack}>
-          ← Back to Training
-        </button>
-
-        <button
-          type="button"
-          className="header-alerts-button"
-          onClick={() => setAlertsOpen((open) => !open)}
-          aria-expanded={alertsOpen}
-        >
-          Alerts
-          {dogsWithoutActivity.length > 0 && (
-            <span className="header-alerts-badge">
-              {dogsWithoutActivity.length}
-            </span>
-          )}
-        </button>
-      </div>
-
-      {alertsOpen && (
-        <div className="notes-popup-overlay" onClick={() => setAlertsOpen(false)}>
-          <div
-            className="notes-popup"
-            onClick={(e) => e.stopPropagation()}
-          >
-            <button
-              type="button"
-              className="notes-popup-close"
-              onClick={() => setAlertsOpen(false)}
-              aria-label="Close"
-            >
-              ×
-            </button>
-
-            <h4 className="notes-popup-title">
-              {isViewingToday ? "No activity yet" : "No activity on this day"}
-            </h4>
-
-            {dogsWithoutActivity.length === 0 ? (
-              <p className="header-alerts-empty">Every dog has activity.</p>
-            ) : (
-              <ul className="header-alerts-list">
-                {dogsWithoutActivity.map((name) => (
-                  <li key={name}>{name}</li>
-                ))}
-              </ul>
-            )}
-          </div>
+        <div className="header-actions">
+          <button type="button" className="header-nav-button" onClick={onBack}>
+            ← Back to Training
+          </button>
+          <DogActivityAlerts />
         </div>
-      )}
+
+      </div>
 
       <AddDataButton label="+ Add Activity" onClick={() => setIsAddOpen(true)} />
 
@@ -231,6 +181,29 @@ function DogActivityPage({ onBack }) {
           >
             Jump to Today
           </button>
+        )}
+      </div>
+
+      <div className="unlogged-dogs-dropdown">
+        <button
+          type="button"
+          className="unlogged-dogs-toggle"
+          onClick={() => setUnloggedDogsOpen((open) => !open)}
+          aria-expanded={unloggedDogsOpen}
+        >
+          <span>Dogs without activity ({dogsWithoutActivity.length})</span>
+          <span className={`training-log-expand-arrow${unloggedDogsOpen ? " open" : ""}`} aria-hidden="true">
+            ▾
+          </span>
+        </button>
+        {unloggedDogsOpen && (
+          dogsWithoutActivity.length ? (
+            <ul className="unlogged-dogs-list">
+              {dogsWithoutActivity.map((dog) => <li key={dog.id}>{dog.name}</li>)}
+            </ul>
+          ) : (
+            <p className="unlogged-dogs-empty">Every dog has activity logged for this day.</p>
+          )
         )}
       </div>
 
