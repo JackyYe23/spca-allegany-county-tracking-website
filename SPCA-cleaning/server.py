@@ -80,13 +80,16 @@ class CareHandler(SimpleHTTPRequestHandler):
     def do_GET(self):
         url = urlsplit(self.path)
         path = url.path
-        if path in {'/api/cat-profiles', '/api/cat-history'}:
+        if path in {'/api/cat-profiles', '/api/cat-history', '/api/cat-weights'}:
             if not self.valid_host():
                 self.send_json(403, {'error': 'Use the local preview address.'})
                 return
             try:
                 if path == '/api/cat-profiles':
                     self.send_json(200, {'profiles': self.cat_profiles.list_profiles()})
+                elif path == '/api/cat-weights':
+                    date_text = parse_qs(url.query).get('date', [''])[0]
+                    self.send_json(200, {'entries': self.cat_profiles.weights(date_text)})
                 else:
                     cat_id = parse_qs(url.query).get('cat', [''])[0]
                     self.send_json(200, {'entries': self.cat_profiles.history(cat_id)})
@@ -116,7 +119,7 @@ class CareHandler(SimpleHTTPRequestHandler):
 
     def do_POST(self):
         path = urlsplit(self.path).path
-        cat_write = path in {'/api/cat-profiles', '/api/cat-history'}
+        cat_write = path in {'/api/cat-profiles', '/api/cat-history', '/api/cat-weights'}
         if not cat_write and path not in {'/api/records', '/api/records/import'}:
             self.send_json(404, {'error': 'Unknown endpoint.'})
             return
@@ -140,6 +143,9 @@ class CareHandler(SimpleHTTPRequestHandler):
                 return
             if path == '/api/cat-history':
                 self.send_json(200, self.cat_profiles.save_entry(value.get('entry')))
+                return
+            if path == '/api/cat-weights':
+                self.send_json(200, {'entries': self.cat_profiles.save_weights(value.get('entries'))})
                 return
             records = [value.get('record')] if path == '/api/records' else value.get('records')
             if not isinstance(records, list):

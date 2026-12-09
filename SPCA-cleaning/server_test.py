@@ -97,6 +97,10 @@ class ApiTests(unittest.TestCase):
         status, body = self.request('/api/cat-profiles', {'profile': cat})
         self.assertEqual(status, 200)
         self.assertEqual(json.loads(body)['profile']['chip'], '000123')
+        self.assertEqual(json.loads(body)['profile']['spayNeuterStatus'], 'Unknown')
+        status, body = self.request('/api/cat-profiles', {'profile': {**cat, 'spayNeuterStatus': 'Spayed'}})
+        self.assertEqual(status, 200)
+        self.assertEqual(json.loads(body)['profile']['spayNeuterStatus'], 'Spayed')
         original = record()
         original['entries'].append({'kind': 'feeding-exception', 'catId': cat['id'], 'issue': 'did-not-eat',
                                     'note': 'Skipped breakfast.'})
@@ -111,27 +115,64 @@ class ApiTests(unittest.TestCase):
         cat = {'id': 'sample-room-6-0', 'sample': {'name': 'Poppy', 'location': 'Room 6'}}
         other = {'id': 'sample-room-6-1', 'sample': {'name': 'Theo', 'location': 'Room 6'}, 'note': 'Ate later.'}
         path = '/api/cat-history'
+
         def save(**fields):
             return self.request(path, {'entry': {**base, 'cats': [cat], **fields}})[0]
+
         def history(cat_id):
             return json.loads(self.request(path + '?cat=' + cat_id)[1])['entries']
 
         self.assertEqual(save(id='weight', kind='weight', pounds=12, ounces=15), 200)
+        self.assertEqual(save(id='weight', kind='weight', pounds=12, ounces=15), 200)
+        self.assertEqual(save(id='weight', kind='weight', pounds=12, ounces=14), 400)
         self.assertEqual(save(id='bad-weight', kind='weight', pounds=12, ounces=16), 400)
         self.assertEqual(save(id='observation', kind='observation', observations={'urine': 'Normal'}, healthConcerns='Sneezed'), 200)
         self.assertEqual(save(id='blank', kind='observation', observations={}), 400)
         self.assertEqual(save(id='future', kind='weight', pounds=12, ounces=0, date='9999-01-01'), 400)
         self.assertEqual(save(id='rollback', kind='exception', issue='ate-some', cats=[cat, {'id': 'missing'}]), 400)
         group = {'id': 'shared', 'kind': 'exception', 'issue': 'did-not-eat', 'cats': [cat, other], 'note': 'Wet food untouched.'}
-        self.assertEqual(save(**group), 200)
-        self.assertEqual(save(**group), 200)
-        self.assertEqual(save(**{**group, 'note': 'Changed after saving.'}), 400)
+        self.assertEqual(save(**group), 400)
         poppy = {entry['id']: entry for entry in history(cat['id'])}
         theo = history(other['id'])
-        self.assertEqual(set(poppy), {'weight', 'observation', 'shared'})
+        self.assertEqual(set(poppy), {'weight', 'observation'})
         self.assertEqual((poppy['weight']['pounds'], poppy['weight']['ounces']), (12, 15))
         self.assertEqual(poppy['observation']['healthConcerns'], 'Sneezed')
-        self.assertEqual((len(theo), theo[0]['note'], theo[0]['individualNote']), (1, 'Wet food untouched.', 'Ate later.'))
+        self.assertEqual(theo, [])
+
+    def test_weight_sheet_saves_atomically_and_lists_by_date(self):
+        common = {'date': '2026-01-01', 'time': '09:15', 'recordedBy': 'Volunteer', 'kind': 'weight'}
+        poppy = {**common, 'id': 'weight-poppy', 'pounds': 12, 'ounces': 3, 'cats': [
+            {'id': 'sample-poppy', 'sample': {'name': 'Poppy', 'location': 'Room 6'}}]}
+        theo = {**common, 'id': 'weight-theo', 'pounds': 8, 'ounces': 0, 'cats': [
+            {'id': 'sample-theo', 'sample': {'name': 'Theo', 'location': 'Room 6'}}]}
+        path = '/api/cat-weights'
+        self.assertEqual(self.request(path, {'entries': [poppy, {**theo, 'time': '09:30'}]})[0], 400)
+        self.assertEqual(self.request(path, {'entries': [poppy, {**theo, 'cats': [{'id': 'unknown'}]}]})[0], 400)
+        self.assertEqual(json.loads(self.request('/api/cat-profiles')[1])['profiles'], [])
+        status, first = self.request(path, {'entries': [poppy, theo]})
+        self.assertEqual(status, 200)
+        self.assertEqual(self.request(path, {'entries': [poppy, theo]}), (200, first))
+        saved = json.loads(first)['entries']
+        self.assertEqual([entry['pounds'] for entry in saved], [12, 8])
+        self.assertTrue(all(entry['time'] == '09:15' for entry in saved))
+        self.assertEqual(saved[0]['recordedAt'], saved[1]['recordedAt'])
+        self.assertCountEqual(json.loads(self.request(path + '?date=2026-01-01')[1])['entries'], saved)
+        self.assertEqual(json.loads(self.request(path + '?date=2026-01-02')[1])['entries'], [])
+        self.assertEqual(json.loads(self.request('/api/cat-history?cat=sample-poppy')[1])['entries'], saved[:1])
+
+    def test_exact_observation_time_validates_and_sorts_with_older_shifts(self):
+        base = {'date': '2026-01-01', 'recordedBy': 'Volunteer', 'kind': 'observation',
+                'observations': {'water': 'Drank water'}, 'cats': [
+                    {'id': 'sample-poppy', 'sample': {'name': 'Poppy', 'location': 'Room 6'}}]}
+        path = '/api/cat-history'
+        for fields in [{'id': 'old', 'shift': 'AM'}, {'id': 'evening', 'time': '18:42'},
+                       {'id': 'morning', 'time': '08:05'}]:
+            self.assertEqual(self.request(path, {'entry': {**base, **fields}})[0], 200)
+        for invalid in ('24:00', '08:60', ''):
+            self.assertEqual(self.request(path, {'entry': {**base, 'id': 'invalid', 'time': invalid}})[0], 400)
+        entries = json.loads(self.request(path + '?cat=sample-poppy')[1])['entries']
+        self.assertEqual([entry['id'] for entry in entries], ['evening', 'morning', 'old'])
+        self.assertEqual([entry.get('time') for entry in entries], ['18:42', '08:05', None])
 
 
 if __name__ == '__main__':

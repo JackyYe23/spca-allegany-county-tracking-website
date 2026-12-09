@@ -61,14 +61,14 @@
     return Array.isArray(group) ? group : [taskId];
   };
   const rooms = Array.from({ length: 8 }, (_, i) => ({ id: 'room-' + (i + 1), name: 'Room ' + (i + 1) })).concat({ id: 'playroom', name: 'Playroom' });
-  // These two condos and all cat names are examples until SPCA supplies its roster.
-  const condos = [{ id: 'condo-1', name: 'Condo 1' }, { id: 'condo-2', name: 'Condo 2' }];
+  const condos = Array.from({ length: 10 }, (_, i) => ({ id: 'condo-' + (i + 1), name: 'Condo ' + (i + 1) }));
+  // The bundled cats are examples until SPCA supplies its roster.
   const names = [['Luna', 'Milo', 'Nala'], ['Olive', 'Leo'], ['Willow', 'Jasper'], ['Cleo', 'Finn'], ['Hazel', 'Ziggy'], ['Poppy', 'Theo', 'Juniper', 'Benny', 'Misty', 'Nova', 'Peaches', 'Otis', 'Ruby', 'Simba', 'Tilly', 'Winnie'], ['Pearl', 'Oscar'], ['Maple', 'Archie'], ['Mochi', 'Pip'], ['Coco'], ['Sunny']];
-  const cats = rooms.concat(condos).flatMap((location, index) => names[index].map((name, position) => ({ id: 'sample-' + location.id + '-' + position, name, locationId: location.id, sample: true })));
+  const cats = rooms.concat(condos).flatMap((location, index) => (names[index] || []).map((name, position) => ({ id: 'sample-' + location.id + '-' + position, name, locationId: location.id, sample: true })));
   const sections = [
     { id: 'rooms-cleaning', name: 'Rooms cleaning', kind: 'cleaning', locations: rooms, tasks: roomTasks, description: 'Daily cleaning for Rooms 1–8 and Playroom' },
     { id: 'rooms-feeding', name: 'Rooms feeding', kind: 'care', locations: rooms, tasks: [], description: 'Feeding and drinking checks for the rooms' },
-    { id: 'condos-cleaning', name: 'Condos cleaning', kind: 'cleaning', locations: condos, tasks: condoTasks, description: 'Daily cleaning for the sample condos' },
+    { id: 'condos-cleaning', name: 'Condos cleaning', kind: 'cleaning', locations: condos, tasks: condoTasks, description: 'Daily cleaning for the condos' },
     { id: 'condos-care', name: 'Condos care', kind: 'care', enrichment: true, locations: condos, tasks: [], description: 'Feeding, drinking, and enrichment checks' }
   ];
   const feedingLocations = sections.filter(section => section.kind === 'care').flatMap(section => section.locations.map(location => ({ ...location, sectionId: section.id })));
@@ -118,7 +118,7 @@
   }
   function setFeedingCheck(draft, sectionId, locationId, checked, now = new Date()) {
     const location = feedingLocations.find(location => location.id === locationId && location.sectionId === sectionId);
-    if (!location || !catsFor(locationId).length) return;
+    if (!location) return;
     const record = getRecord(draft, sectionId, locationId, true);
     record.feeding = checked
       ? { checked: true, scope: 'all', catIds: [], checkedAt: now.toISOString() }
@@ -134,7 +134,8 @@
   function setFeedingRound(draft, checked, now = new Date()) {
     feedingLocations.forEach(location => {
       const record = getRecord(draft, location.sectionId, location.id);
-      if (checked && record.feeding.checked && checkedCats(record, location.id).length === catsFor(location.id).length) return;
+      if (checked && record.feeding.checked && (record.feeding.scope === 'all' ||
+        (catsFor(location.id).length > 0 && checkedCats(record, location.id).length === catsFor(location.id).length))) return;
       setFeedingCheck(draft, location.sectionId, location.id, checked, now);
     });
   }
@@ -235,7 +236,7 @@
           const catIds = (Array.isArray(entry.catIds) ? entry.catIds : []).filter(id => catsFor(entry.locationId).some(cat => cat.id === id));
           catIds.forEach(id => ids.add(id));
           snapshot.checkedCats.set(entryKey, ids);
-          if (catIds.length) rememberLatest(snapshot.feeding, entryKey, meta);
+          if (catIds.length || entry.scope === 'all') rememberLatest(snapshot.feeding, entryKey, meta);
         }
         if (entry.kind === 'enrichment' && section.enrichment) rememberLatest(snapshot.enrichment, entryKey, meta);
         if (entry.kind === 'feeding-exception' && section.kind === 'care' && issues.some(issue => issue.id === entry.issue)) {
@@ -274,7 +275,10 @@
   function careComplete(draft, snapshot, section, locationId, type) {
     if (type === 'enrichment') return !!snapshot.enrichment.get(key(section.id, locationId)) || getRecord(draft, section.id, locationId).enriched;
     const roster = catsFor(locationId);
-    return roster.length > 0 && reviewedCats(draft, snapshot, section.id, locationId).length === roster.length;
+    const saved = snapshot.feeding.get(key(section.id, locationId));
+    const { feeding } = getRecord(draft, section.id, locationId);
+    return saved?.scope === 'all' || (feeding.checked && feeding.scope === 'all') ||
+      (roster.length > 0 && reviewedCats(draft, snapshot, section.id, locationId).length === roster.length);
   }
   function percent(draft, snapshot, section) {
     let done = 0;
@@ -283,7 +287,8 @@
       if (section.kind === 'cleaning') done += section.tasks.filter(task => taskStatus(draft, snapshot, section, location.id, task).complete).length;
       else {
         const roster = catsFor(location.id);
-        done += roster.length ? reviewedCats(draft, snapshot, section.id, location.id).length / roster.length : 0;
+        done += careComplete(draft, snapshot, section, location.id, 'feeding') ? 1 :
+          roster.length ? reviewedCats(draft, snapshot, section.id, location.id).length / roster.length : 0;
         if (section.enrichment) done += Number(careComplete(draft, snapshot, section, location.id, 'enrichment'));
       }
     });
@@ -326,8 +331,9 @@
         const catIds = checkedCats(record, location.id);
         const checkTime = new Date(record.feeding.checkedAt);
         const checkedAt = Number.isFinite(checkTime.getTime()) && checkTime <= now && localDate(checkTime) === draft.date ? checkTime.toISOString() : now.toISOString();
-        if (catIds.length) entries.push({ ...base, kind: 'feeding-check', scope: record.feeding.scope, catIds, rosterSnapshot: catsFor(location.id).map(cat => ({ id: cat.id, name: cat.name })), checkedAt });
-        else if (record.feeding.checked && !checkedCats(record, location.id).length) pending.push({ ...base, type: 'feeding', label: location.name + ': select the cats you checked' });
+        if (record.feeding.checked && (record.feeding.scope === 'all' || catIds.length)) {
+          entries.push({ ...base, kind: 'feeding-check', scope: record.feeding.scope, catIds, rosterSnapshot: catsFor(location.id).map(cat => ({ id: cat.id, name: cat.name })), checkedAt });
+        } else if (record.feeding.checked) pending.push({ ...base, type: 'feeding', label: location.name + ': select the cats you checked' });
         if (section.enrichment && record.enriched) entries.push({ ...base, kind: 'enrichment' });
         record.exceptions.forEach(exception => {
           if (!exceptionValid(exception, location.id)) { pending.push({ ...base, type: 'exception', label: location.name + ': finish a feeding exception' }); return; }

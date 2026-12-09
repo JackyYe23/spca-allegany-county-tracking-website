@@ -102,15 +102,17 @@
     const record = Care.getRecord(draft, section.id, location.id);
     const entryKey = Care.key(section.id, location.id);
     const saved = snapshot.feeding.get(entryKey);
-    const complete = Care.catsFor(location.id).every(cat => (snapshot.checkedCats.get(entryKey) || new Set()).has(cat.id));
-    const checkedInDraft = record.feeding.checked && Care.checkedCats(record, location.id).length === Care.catsFor(location.id).length;
+    const roster = Care.catsFor(location.id);
+    const complete = saved?.scope === 'all' || (roster.length > 0 && roster.every(cat => snapshot.checkedCats.get(entryKey)?.has(cat.id)));
+    const checkedInDraft = record.feeding.checked && (record.feeding.scope === 'all' ||
+      (roster.length > 0 && Care.checkedCats(record, location.id).length === roster.length));
     const open = ui.roundOpen === location.id;
     const checkId = 'round-feeding-' + location.id;
     const alerts = Care.feedingExceptionSummary(draft, snapshot, section, [location]);
     const history = saved ? completionDetails({ ...saved, submittedAt: saved.checkedAt || saved.submittedAt }, checkId, 'Last checked') : '';
     const enrichmentSaved = snapshot.enrichment.get(entryKey);
     const enrichment = section.enrichment ? '<div class="round-enrichment"><h4>Enrichment</h4><label class="check-label" for="round-enrichment-' + location.id + '"><input type="checkbox" id="round-enrichment-' + location.id + '" data-field="enrichment" data-location="' + location.id + '"' + checked(record.enriched) + '>Cats received enrichment time</label>' + completionDetails(enrichmentSaved, 'round-enrichment-' + location.id) + '</div>' : '';
-    return '<article class="feeding-stop' + (complete ? ' is-complete' : '') + (checkedInDraft ? ' is-draft' : '') + '" id="stop-' + location.id + '" data-work-section="' + section.id + '" aria-labelledby="stop-title-' + location.id + '"><div class="feeding-stop-heading"><h4 id="stop-title-' + location.id + '">' + escape(location.name) + '</h4>' + (checkedInDraft ? '<span class="round-entry-status">Not submitted</span>' : '') + '</div><div class="feeding-stop-actions"><label class="check-label round-feeding-check" for="' + checkId + '"><input type="checkbox" id="' + checkId + '" data-field="feeding" data-location="' + location.id + '"' + checked(checkedInDraft) + (saved ? ' aria-describedby="recorded-' + checkId + '"' : '') + '>Feeding &amp; drinking checked</label><button type="button" class="round-detail-toggle" id="round-details-' + location.id + '" data-action="round-details" data-location="' + location.id + '" aria-label="Exceptions and notes for ' + escape(location.name) + '" aria-expanded="' + open + '" aria-controls="round-detail-body-' + location.id + '"><span>Exceptions &amp; notes' + (record.exceptions.length ? ' (' + record.exceptions.length + ')' : '') + '</span><span aria-hidden="true">' + (open ? '−' : '+') + '</span></button></div>' + history + (alerts.length ? '<ul class="round-alerts" aria-label="' + escape(location.name) + ' feeding exceptions">' + alerts.map(alert => '<li>' + escape(alert.catName) + ' — ' + escape(Care.issues.find(issue => issue.id === alert.issue)?.name || alert.issue) + '</li>').join('') + '</ul>' : '') + '<div class="feeding-stop-details" id="round-detail-body-' + location.id + '"' + (open ? '' : ' hidden') + '><button type="button" id="round-add-exception-' + location.id + '" data-action="add-exception" data-location="' + location.id + '">+ Add feeding exception</button>' + record.exceptions.map((exception, index) => exceptionForm(location.id, exception, index)).join('') + enrichment + notes(location.id, Care.getLocationNotes(draft, location.id)) + '</div></article>';
+    return '<article class="feeding-stop' + (complete ? ' is-complete' : '') + (checkedInDraft ? ' is-draft' : '') + '" id="stop-' + location.id + '" data-work-section="' + section.id + '" aria-labelledby="stop-title-' + location.id + '"><div class="feeding-stop-heading"><h4 id="stop-title-' + location.id + '">' + escape(location.name) + '</h4>' + (checkedInDraft ? '<span class="round-entry-status">Not submitted</span>' : '') + '</div><div class="feeding-stop-actions"><label class="check-label round-feeding-check" for="' + checkId + '"><input type="checkbox" id="' + checkId + '" data-field="feeding" data-location="' + location.id + '"' + checked(checkedInDraft) + (saved ? ' aria-describedby="recorded-' + checkId + '"' : '') + '>Feeding &amp; drinking checked</label><button type="button" class="round-detail-toggle" id="round-details-' + location.id + '" data-action="round-details" data-location="' + location.id + '" aria-label="Exceptions and notes for ' + escape(location.name) + '" aria-expanded="' + open + '" aria-controls="round-detail-body-' + location.id + '"><span>Exceptions &amp; notes' + (record.exceptions.length ? ' (' + record.exceptions.length + ')' : '') + '</span><span aria-hidden="true">' + (open ? '−' : '+') + '</span></button></div>' + history + (alerts.length ? '<ul class="round-alerts" aria-label="' + escape(location.name) + ' feeding exceptions">' + alerts.map(alert => '<li>' + escape(alert.catName) + ' — ' + escape(Care.issues.find(issue => issue.id === alert.issue)?.name || alert.issue) + '</li>').join('') + '</ul>' : '') + '<div class="feeding-stop-details" id="round-detail-body-' + location.id + '"' + (open ? '' : ' hidden') + '>' + (roster.length ? '<button type="button" id="round-add-exception-' + location.id + '" data-action="add-exception" data-location="' + location.id + '">+ Add feeding exception</button>' : '') + record.exceptions.map((exception, index) => exceptionForm(location.id, exception, index)).join('') + enrichment + notes(location.id, Care.getLocationNotes(draft, location.id)) + '</div></article>';
   }
   function sectionChoices(group, locationId) {
     return '<div class="care-choices" role="group" aria-label="' + escape(locationName(locationId)) + ' work choices">' + sectionsFor(group).map(section => '<button type="button" class="care-choice" id="work-' + section.id + '-' + locationId + '" data-action="work-toggle" data-section="' + section.id + '" data-location="' + locationId + '" aria-label="' + escape(workName(section) + ' for ' + locationName(locationId)) + '" aria-pressed="' + draft.selected[section.id].includes(locationId) + '" aria-controls="work-panel-' + section.id + '-' + locationId + '"><span class="choice-checkbox" aria-hidden="true"></span><span class="care-choice-label">' + (section.kind === 'cleaning' ? 'Cleaning' : 'Feeding') + '</span></button>').join('') + '</div>';
@@ -180,7 +182,14 @@
     return '<div class="identity-row"><label class="field" for="volunteer-name">Name<input type="text" id="volunteer-name" data-field="name" value="' + escape(draft.name) + '" placeholder="Your name" autocomplete="name" maxlength="100" aria-required="true"' + (ui.nameMissing ? ' aria-invalid="true"' : '') + '></label><label class="field" for="care-date">Care date<input type="date" id="care-date" data-field="date" value="' + draft.date + '" min="' + Care.localDate() + '" max="' + Care.localDate() + '"></label><label class="field" for="start-time">Start time<input type="time" id="start-time" data-field="startTime" max="' + Care.localTime() + '" value="' + escape(draft.startTime) + '"></label></div>';
   }
   function chooser(group) {
-    return '<div class="location-chooser" id="location-chooser"><div class="location-options" role="group" aria-label="Choose ' + group + '">' + locationsFor(group).map(location => '<button type="button" class="location-toggle" id="choose-' + location.id + '" data-action="location-toggle" data-location="' + location.id + '" aria-pressed="' + draft.locations[group].includes(location.id) + '">' + escape(location.name) + '</button>').join('') + '</div></div>';
+    const roomOptions = group === 'rooms';
+    const buttons = locationsFor(group).map(location => {
+      const number = /^(?:Room|Condo) (\d+)$/.exec(location.name)?.[1];
+      return '<button type="button" class="location-toggle" id="choose-' + location.id + '" data-action="location-toggle" data-location="' + location.id +
+        '" aria-label="' + escape(location.name) + '" aria-pressed="' + draft.locations[group].includes(location.id) + '">' + escape(number || location.name) + '</button>';
+    }).join('');
+    return '<div class="location-chooser" id="location-chooser"><div class="location-options' + (roomOptions ? ' room-options' : '') +
+      '" role="group" aria-label="Choose ' + group + '">' + buttons + '</div></div>';
   }
   function editor(group) {
     const locations = locationsFor(group).filter(location => draft.locations[group].includes(location.id));
@@ -229,9 +238,9 @@
     const entryKey = Care.key(section.id, locationId);
     const feedingSaved = snapshot.feeding.get(entryKey);
     const checkedIds = snapshot.checkedCats.get(entryKey) || new Set();
-    const feedingComplete = roster.length > 0 && roster.every(cat => checkedIds.has(cat.id));
+    const feedingComplete = feedingSaved?.scope === 'all' || (roster.length > 0 && roster.every(cat => checkedIds.has(cat.id)));
     const feedingId = 'feeding-' + locationId;
-    const feeding = '<div class="care-group" data-care-check="feeding">' + (section.enrichment ? '<h4>Feeding &amp; drinking</h4>' : '') + '<div class="task-row' + (feedingComplete ? ' is-complete' : '') + '"><div class="feeding-row"><label class="check-label" for="' + feedingId + '"><input type="checkbox" id="' + feedingId + '" data-field="feeding" data-location="' + locationId + '"' + checked(feedingChecked) + disabled(!roster.length) + (feedingSaved ? ' aria-describedby="recorded-' + feedingId + '"' : '') + '>Feeding & drinking checked</label>' + (feedingChecked ? '<button type="button" id="add-exception-' + locationId + '" data-action="add-exception" data-location="' + locationId + '">+ Add feeding exception</button>' : '') + '</div>' + completionDetails(feedingSaved, feedingId, feedingComplete ? 'Last completed' : 'Last checked') + '</div>' + record.exceptions.map((exception, index) => exceptionForm(locationId, exception, index)).join('') + '</div>';
+    const feeding = '<div class="care-group" data-care-check="feeding">' + (section.enrichment ? '<h4>Feeding &amp; drinking</h4>' : '') + '<div class="task-row' + (feedingComplete ? ' is-complete' : '') + '"><div class="feeding-row"><label class="check-label" for="' + feedingId + '"><input type="checkbox" id="' + feedingId + '" data-field="feeding" data-location="' + locationId + '"' + checked(feedingChecked) + (feedingSaved ? ' aria-describedby="recorded-' + feedingId + '"' : '') + '>Feeding & drinking checked</label>' + (feedingChecked && roster.length ? '<button type="button" id="add-exception-' + locationId + '" data-action="add-exception" data-location="' + locationId + '">+ Add feeding exception</button>' : '') + '</div>' + completionDetails(feedingSaved, feedingId, feedingComplete ? 'Last completed' : 'Last checked') + '</div>' + record.exceptions.map((exception, index) => exceptionForm(locationId, exception, index)).join('') + '</div>';
     const checks = [{ text: 'Feeding & drinking checked', complete: feedingComplete, html: feeding }];
     if (section.enrichment) {
       const enrichmentSaved = snapshot.enrichment.get(entryKey);
@@ -332,6 +341,12 @@
     document.getElementById('volunteer-name')?.toggleAttribute('aria-invalid', false);
     if (ui.nameMissing) document.getElementById('volunteer-name')?.setAttribute('aria-invalid', 'true');
   }
+  function timeInputError(input, now) {
+    if (!input) return '';
+    const isEnd = input.id === 'end-time';
+    if (input.validity.badInput) return 'Enter a valid ' + (isEnd ? 'end' : 'start') + ' time.';
+    return isEnd ? Care.endTimeError(draft, now) : Care.startTimeError(draft, now);
+  }
   function updateTimeLimits() {
     const now = new Date();
     const dateInput = document.getElementById('care-date');
@@ -339,9 +354,13 @@
     ['start-time', 'end-time'].forEach(id => {
       const input = document.getElementById(id);
       if (!input) return;
-      input.max = Care.localTime(now);
-      if (id === 'end-time') input.min = draft.startTime && !Care.startTimeError(draft, now) ? draft.startTime : '';
-      const error = id === 'start-time' ? Care.startTimeError(draft, now) : Care.endTimeError(draft, now);
+      const max = Care.localTime(now);
+      if (input.max !== max) input.max = max;
+      if (id === 'end-time') {
+        const min = draft.startTime && !Care.startTimeError(draft, now) ? draft.startTime : '';
+        if (input.min !== min) input.min = min;
+      }
+      const error = timeInputError(input, now);
       input.setCustomValidity(error);
       if (error) input.setAttribute('aria-invalid', 'true');
       else input.removeAttribute('aria-invalid');
@@ -601,12 +620,12 @@
     if (ui.saving || advanceDay()) return;
     const contribution = result();
     const messages = [];
-    updateTimeLimits();
     const entryErrors = [
       { id: 'care-date', message: Care.entryDateError(draft) },
-      { id: 'start-time', message: Care.startTimeError(draft) },
-      { id: 'end-time', message: Care.endTimeError(draft) }
+      { id: 'start-time', message: timeInputError(document.getElementById('start-time')) },
+      { id: 'end-time', message: timeInputError(document.getElementById('end-time')) }
     ].filter(error => error.message);
+    updateTimeLimits();
     if (!draft.name.trim()) {
       ui.nameMissing = true;
       document.getElementById('volunteer-name').setAttribute('aria-invalid', 'true');

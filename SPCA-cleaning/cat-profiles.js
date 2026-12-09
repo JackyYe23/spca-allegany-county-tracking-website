@@ -9,11 +9,28 @@
   const form = byId('profile-form');
   const editor = byId('profile-editor');
   const roster = byId('cat-roster');
+  const rosterToggle = byId('toggle-roster');
+  const rosterContent = byId('roster-content');
+  const profileLayout = rosterToggle.closest('.profiles-layout');
+  const desktopProfileLayout = window.matchMedia('(min-width: 1080px)');
   const overview = byId('cat-overview');
   const locationFilter = byId('roster-location');
+  const locationGrids = [...locationFilter.querySelectorAll('.roster-location-grid')];
+  const selectedLocations = new Set();
+  let entryOpenedOnDesktop = false;
+  let locationDrag = null;
+  let suppressLocationClick = false;
+  const weightAction = byId('location-weight-action');
+  const openWeights = byId('open-location-weights');
+  const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)');
+  const panelAnimations = new WeakMap();
   const search = byId('roster-search');
   const dateFilter = byId('history-date');
   const kindFilter = byId('history-kind');
+  const historyCards = byId('history-entries');
+  const historyTable = byId('history-table');
+  const historyRows = byId('history-table-rows');
+  const observationColumns = [['food', 'Food'], ['drinking', 'Drinking'], ['other', 'Other observations']];
   const observationGroups = [
     ['Food & water', [
       ['dryAppetite', 'Dry food appetite', ['Ate well', 'Ate some', 'Did not eat', 'Not offered']],
@@ -55,9 +72,26 @@
   const photo = (cat, size) => '<img class="cat-photo" src="' + escape(cat.photo || placeholder) + '" alt="" width="' + size + '" height="' + size + '">';
   const dateLabel = value => new Intl.DateTimeFormat('en-US', { dateStyle: 'medium', timeZone: 'UTC' }).format(new Date(value + 'T00:00:00Z'));
   const shortDateLabel = value => new Intl.DateTimeFormat('en-US', { month: 'short', day: 'numeric', timeZone: 'UTC' }).format(new Date(value + 'T00:00:00Z'));
+  const clockFormat = new Intl.DateTimeFormat('en-US', { hour: 'numeric', minute: '2-digit', hour12: true, timeZone: 'UTC' });
+  const formatTime = value => clockFormat.format(new Date('2000-01-01T' + value + ':00Z'));
   const weightLabel = entry => [entry.pounds && entry.pounds + ' lb', entry.ounces && entry.ounces + ' oz'].filter(Boolean).join(' ');
   const editorKey = (kind, catId) => kind + ':' + catId;
   const draftMarker = ' <span class="draft-marker" role="img" aria-label="Draft" hidden></span>';
+  const weightSheet = window.createSPCAWeightSheet({
+    catsAtLocation: location => sortedCats().filter(cat => cat.location === location),
+    request,
+    weightLabel,
+    formatTime,
+    animatePanel,
+    onSaved(savedEntries, name) {
+      recordedBy = name;
+      if (savedEntries.some(entry => entry.catId === selectedId)) loadHistory(selectedId);
+    },
+    onSaving(isSaving) {
+      locationFilter.disabled = openWeights.disabled = byId('add-cat').disabled = isSaving;
+      roster.inert = isSaving;
+    }
+  });
 
   async function request(path, payload) {
     const options = payload ? { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload) } : {};
@@ -74,30 +108,253 @@
     element.classList.toggle('profile-error', isError);
   }
 
+  function animatePanel(panel, { fadeOnly = false } = {}) {
+    panelAnimations.get(panel)?.cancel();
+    if (reducedMotion.matches || panel.hidden || !panel.animate) return;
+    const frames = fadeOnly ? [{ opacity: .9 }, { opacity: 1 }] :
+      [{ opacity: .65, transform: 'translateY(3px)' }, { opacity: 1, transform: 'none' }];
+    panelAnimations.set(panel, panel.animate(frames, { duration: fadeOnly ? 140 : 180, easing: 'ease-out' }));
+  }
+
+  function setRosterExpanded(expanded, { animate = false } = {}) {
+    const label = expanded ? 'Collapse Find Cat' : 'Expand Find Cat';
+    rosterToggle.setAttribute('aria-expanded', String(expanded));
+    rosterToggle.setAttribute('aria-label', label);
+    rosterToggle.title = label;
+    byId('roster-title').hidden = !expanded;
+    rosterContent.hidden = !expanded;
+    profileLayout.classList.toggle('is-roster-collapsed', !expanded);
+    updateHistoryLayout();
+    if (animate) {
+      animatePanel(byId('cat-profile'), { fadeOnly: true });
+      animatePanel(byId('profile-history'), { fadeOnly: true });
+    }
+  }
+
   function updateLocationFilter() {
-    const current = locationFilter.value;
-    const locations = [...new Set(sortedCats().map(cat => cat.location).filter(Boolean))].sort(labelOrder);
-    locationFilter.replaceChildren(new Option('All locations', ''), ...locations.map(location => new Option(location)));
-    if (locations.includes(current)) locationFilter.value = current;
+    const rooms = Care.rooms.map(location => location.name);
+    const condos = Care.condos.map(location => location.name);
+    const other = [...new Set(sortedCats().map(cat => cat.location).filter(location => location && !rooms.includes(location) && !condos.includes(location)))].sort(labelOrder);
+    const locations = [...rooms, ...condos, ...other];
+    for (const location of selectedLocations) {
+      if (!locations.includes(location)) selectedLocations.delete(location);
+    }
+    for (const [id, group] of [['roster-rooms', rooms], ['roster-condos', condos], ['roster-other', other]]) {
+      const highlight = '<svg class="location-highlight-layer" aria-hidden="true"><g filter="url(#location-highlight-outline)"></g></svg>';
+      byId(id).innerHTML = highlight + group.map(location => {
+        const number = id === 'roster-other' ? '' : /^(?:Room|Condo) (\d+)$/.exec(location)?.[1];
+        const button = '<button type="button" class="location-toggle" data-location="' + escape(location) +
+          '" aria-label="' + escape(location) + '" aria-pressed="' + selectedLocations.has(location) + '">' +
+          escape(number || location) + '</button>';
+        return id === 'roster-rooms' && location === 'Playroom'
+          ? '<div class="roster-playroom-row">' + button + '</div>' : button;
+      }).join('');
+    }
+    byId('roster-other-locations').hidden = !other.length;
+    syncLocationGroups();
+    updateWeightButton();
+  }
+
+  function syncLocationGroups() {
+    for (const selectAll of locationFilter.querySelectorAll('[data-select-group]')) {
+      const group = selectAll.closest('.roster-location-group');
+      const buttons = [...group.querySelectorAll('[data-location]')];
+      const count = buttons.filter(button => selectedLocations.has(button.dataset.location)).length;
+      selectAll.inert = count === buttons.length;
+      group.querySelector('[data-clear-group]').inert = !count;
+    }
+    locationGrids.forEach(syncLocationHighlights);
+  }
+
+  function syncLocationHighlights(grid) {
+    const layer = grid.querySelector('.location-highlight-layer > g');
+    if (!layer) return;
+    const bounds = grid.getBoundingClientRect();
+    const style = getComputedStyle(grid);
+    const columnGap = parseFloat(style.columnGap);
+    const rowGap = parseFloat(style.rowGap);
+    const selected = bounds.width ? [...grid.querySelectorAll('[data-location][aria-pressed=true]')]
+      .map(button => button.getBoundingClientRect()) : [];
+    const shapes = [];
+    const verticalBridges = [];
+    const draw = (left, top, right, bottom, radius = 0) => {
+      shapes.push('<rect x="' + (left - bounds.left) + '" y="' + (top - bounds.top) +
+        '" width="' + (right - left) + '" height="' + (bottom - top) + '" rx="' + radius + '"/>');
+    };
+    for (const [index, rect] of selected.entries()) {
+      draw(rect.left + 1, rect.top + 1, rect.right - 1, rect.bottom - 1, 5);
+      for (const next of selected.slice(index + 1)) {
+        const top = Math.max(rect.top, next.top);
+        const bottom = Math.min(rect.bottom, next.bottom);
+        const left = Math.max(rect.left, next.left);
+        const right = Math.min(rect.right, next.right);
+        if (bottom - top > 2 && Math.abs(next.left - rect.right - columnGap) < 1) {
+          draw(rect.right - 6, top + 1, next.left + 6, bottom - 1);
+        }
+        if (right - left > 2 && Math.abs(next.top - rect.bottom - rowGap) < 1) {
+          const bridge = { left: left + 1, right: right - 1, top: rect.bottom - 6, bottom: next.top + 6 };
+          verticalBridges.push(bridge);
+          draw(bridge.left, bridge.top, bridge.right, bridge.bottom);
+        }
+      }
+    }
+    // Fill the center where four adjacent tiles enclose a gap.
+    for (const [index, bridge] of verticalBridges.entries()) {
+      for (const next of verticalBridges.slice(index + 1)) {
+        if (Math.abs(next.top - bridge.top) < 1 && Math.abs(next.bottom - bridge.bottom) < 1 &&
+            Math.abs(next.left - bridge.right - columnGap - 2) < 1) {
+          draw(bridge.right - 1, bridge.top, next.left + 1, bridge.bottom);
+        }
+      }
+    }
+    layer.innerHTML = shapes.join('');
+  }
+
+  function setLocation(button, selected) {
+    button.setAttribute('aria-pressed', String(selected));
+    if (selected) selectedLocations.add(button.dataset.location);
+    else selectedLocations.delete(button.dataset.location);
+  }
+
+  function setLocationGroup(control, selected) {
+    const group = control.closest('.roster-location-group');
+    for (const button of group.querySelectorAll('[data-location]')) setLocation(button, selected);
+    updateLocationResults();
+    return group;
+  }
+
+  function dragCrossesTile(rect, from, to) {
+    let enter = 0;
+    let exit = 1;
+    for (const [start, end, low, high] of [
+      [from.x, to.x, rect.left, rect.right],
+      [from.y, to.y, rect.top, rect.bottom]
+    ]) {
+      const distance = end - start;
+      if (!distance) {
+        if (start < low || start > high) return false;
+        continue;
+      }
+      const first = (low - start) / distance;
+      const last = (high - start) / distance;
+      enter = Math.max(enter, Math.min(first, last));
+      exit = Math.min(exit, Math.max(first, last));
+    }
+    return enter <= exit;
+  }
+
+  function traceLocationDrag(drag, event) {
+    // Fast pointer moves can skip over a tile between the reported positions.
+    const unvisited = drag.buttons.filter(button => !drag.visited.has(button))
+      .map(button => ({ button, rect: button.getBoundingClientRect() }));
+    for (const point of [...(event.getCoalescedEvents?.() || []), event]) {
+      const next = { x: point.clientX, y: point.clientY };
+      for (const { button, rect } of unvisited) {
+        if (dragCrossesTile(rect, drag.last, next)) drag.visited.add(button);
+      }
+      drag.last = next;
+    }
+    if (drag.visited.size > 1) {
+      for (const button of drag.visited) button.setAttribute('aria-pressed', String(drag.selected));
+      syncLocationHighlights(drag.grid);
+    }
+  }
+
+  function finishLocationDrag(commit) {
+    const drag = locationDrag;
+    locationDrag = null;
+    if (!drag?.active) return;
+    for (const button of drag.visited) {
+      if (commit) setLocation(button, drag.selected);
+      else button.setAttribute('aria-pressed', String(selectedLocations.has(button.dataset.location)));
+    }
+    if (commit) {
+      // Ignore the separate click generated when the pointer is released after a drag.
+      suppressLocationClick = true;
+      updateLocationResults();
+    } else syncLocationHighlights(drag.grid);
+  }
+
+  function updateLocationResults() {
+    syncLocationGroups();
+    if (weightSheet.isOpen && selectedLocations.size) {
+      showLocationWeights();
+      return;
+    }
+    closeLocationWeights();
+    updateWeightButton();
+    renderRoster({ animate: true, resetScroll: true });
+  }
+
+  function updateWeightButton() {
+    weightAction.inert = !selectedLocations.size || weightSheet.isOpen;
+    openWeights.setAttribute('aria-expanded', String(weightSheet.isOpen));
+  }
+
+  function showLocationWeights({ focus = false } = {}) {
+    if (saving || weightSheet.isSaving || !selectedLocations.size) return;
+    const firstOpen = !weightSheet.isOpen;
+    closeEditor({ keepDraft: true });
+    notice();
+    byId('cat-profile').hidden = byId('profile-history-slot').hidden = true;
+    byId('roster-search-field').hidden = byId('roster-results').hidden = true;
+    byId('close-location-weights').textContent = selectedId ? 'Back to profile' : 'Back to cat search';
+    weightSheet.open([...selectedLocations].sort(labelOrder), recordedBy);
+    updateWeightButton();
+    renderRoster();
+    if (firstOpen) animatePanel(byId('weight-sheet'));
+    if (focus) {
+      const heading = byId('weight-location');
+      heading.focus({ preventScroll: true });
+      heading.scrollIntoView({ block: 'nearest' });
+    }
+  }
+
+  function closeLocationWeights() {
+    if (!weightSheet.isOpen) return;
+    weightSheet.close();
+    byId('cat-profile').hidden = byId('profile-history-slot').hidden = false;
+    byId('roster-search-field').hidden = byId('roster-results').hidden = false;
+    updateWeightButton();
+    animatePanel(byId('cat-profile'));
+    animatePanel(byId('profile-history'));
   }
 
   function matches(cat, query) {
-    return [cat.name, cat.location, cat.chip].filter(Boolean).join(' ').toLowerCase().includes(query.trim().toLowerCase());
+    return [cat.name, cat.chip].some(value => value?.toLowerCase().includes(query));
   }
 
-  function renderRoster() {
-    const list = sortedCats().filter(cat => (!locationFilter.value || cat.location === locationFilter.value) && matches(cat, search.value));
-    const scrollTop = roster.scrollTop;
+  function entryTimeLabel(entry, { includeLogLabel = true } = {}) {
+    if (entry.time) return formatTime(entry.time);
+    if (!entry.shift) return '';
+    const logged = new Date(entry.recordedAt);
+    if (Number.isFinite(logged.getTime()) && Care.localDate(logged) === entry.date) {
+      const time = Care.localTime(logged);
+      if ((time < '12:00' ? 'AM' : 'PM') === entry.shift) return (includeLogLabel ? 'Logged ' : '') + formatTime(time);
+    }
+    return entry.shift;
+  }
+
+  function renderRoster({ animate = false, resetScroll = false } = {}) {
+    const query = search.value.trim().toLowerCase();
+    const showRoster = !weightSheet.isOpen && (query !== '' || selectedLocations.size > 0);
+    const list = showRoster
+      ? sortedCats().filter(cat => (!selectedLocations.size || selectedLocations.has(cat.location)) && (!query || matches(cat, query)))
+      : [];
+    const scrollTop = resetScroll ? 0 : roster.scrollTop;
     roster.innerHTML = list.map(cat => '<li><button type="button" data-cat="' + escape(cat.id) + '"' +
       (cat.id === selectedId ? ' aria-current="true"' : '') + '>' + photo(cat, 44) + '<span><span class="cat-name">' + escape(cat.name) +
       '</span><span class="cat-meta">' + escape(catContext(cat)) + '</span></span></button></li>').join('');
     roster.scrollTop = scrollTop;
-    byId('roster-status').textContent = list.length ? '' : 'No cats found.';
-    byId('roster-status').hidden = !!list.length;
+    const noResults = showRoster && !list.length;
+    byId('roster-status').textContent = noResults ? 'No cats found.' : '';
+    byId('roster-status').hidden = !noResults;
+    if (animate && (list.length || noResults)) animatePanel(byId('roster-results'));
   }
 
   function renderProfile() {
     const cat = cats.get(selectedId);
+    rosterToggle.hidden = !cat;
     overview.hidden = !cat;
     byId('profile-empty').hidden = !!cat;
     byId('profile-history').hidden = !cat;
@@ -109,14 +366,15 @@
     const lastObservation = entries.find(entry => entry.kind === 'observation');
     const facts = historyLoaded ? [
       ['Latest weight', weight ? [weightLabel(weight), shortDateLabel(weight.date)].filter(Boolean).join(' · ') : 'No weight recorded', true],
-      ['Last observation', lastObservation ? [shortDateLabel(lastObservation.date), lastObservation.shift].filter(Boolean).join(' · ') : 'No observation recorded', true]
+      ['Last observation', lastObservation ? [shortDateLabel(lastObservation.date), entryTimeLabel(lastObservation, { includeLogLabel: false })].filter(Boolean).join(' · ') : 'No observation recorded', true]
     ] : [];
-    const sex = cat.sex === 'Female' ? 'F' : cat.sex === 'Male' ? 'M' : cat.sex;
-    facts.push(...[['Microchip', cat.chip], ['Color', cat.color], ['Sex', sex], ['Special diet', cat.diet],
-      ['Medications', cat.medications]].filter(([, value]) => value));
+    const sex = cat.sex === 'Unknown' ? 'Sex unknown' : cat.sex;
+    const identityDetails = [cat.location, sex].filter(Boolean).join(' · ');
+    facts.push(...[['Microchip', cat.chip], ['Color', cat.color], ['Special diet', cat.diet],
+      ['Spay/neuter status', cat.spayNeuterStatus || 'Unknown'], ['Medications', cat.medications]].filter(([, value]) => value));
     overview.innerHTML = '<div class="profile-heading cat-profile-top"><div class="cat-identity">' + photo(cat, 84) +
       '<div><h2 id="selected-cat-name" tabindex="-1">' + escape(cat.name) + '</h2>' +
-      (cat.location ? '<p>' + escape(cat.location) + '</p>' : '') + '</div></div>' +
+      (identityDetails ? '<p>' + escape(identityDetails) + '</p>' : '') + '</div></div>' +
       editorButton('edit-cat', 'profile', 'Edit profile') + '</div>' +
       (facts.length ? '<dl class="profile-facts">' + facts.map(([label, value, compact]) => {
         if (label === 'Medications') {
@@ -185,6 +443,61 @@
     return text.charAt(0).toUpperCase() + text.slice(1);
   }
 
+  function updateHistoryLayout() {
+    historyCards.hidden = rosterContent.hidden;
+    historyTable.hidden = !rosterContent.hidden || !historyRows.childElementCount;
+  }
+
+  function historyTableValue(value) {
+    const displayValue = value === 'Did not see drinking' ? 'Not observed' : value;
+    const outcome = observationOutcomes.get(value) || 'neutral';
+    return '<span class="history-table-value" data-outcome="' + outcome + '">' + escape(displayValue) + '</span>';
+  }
+
+  function historyTableValues(observations) {
+    if (!observations.length) return '';
+    const values = new Map(observations);
+    const keys = [...new Set([...observationLabels.keys(), ...values.keys()])];
+    return '<dl class="history-table-values">' + keys.filter(key => values.has(key)).map(key => {
+      const label = (observationLabels.get(key) || key).replace(/ appetite$/, '');
+      return '<div><dt>' + escape(label) + '</dt><dd>' + historyTableValue(values.get(key)) + '</dd></div>';
+    }).join('') + '</dl>';
+  }
+
+  function groupedHistoryValues(observations) {
+    if (observations.length <= 2) return historyTableValues(observations);
+    const recorded = new Map(observations);
+    const groups = observationGroups.map(([label, fields]) => [label,
+      fields.filter(([key]) => recorded.has(key)).map(([key]) => [key, recorded.get(key)])]);
+    groups.push(['Other observations', observations.filter(([key]) => !observationLabels.has(key))]);
+    const careTaskLabels = { cage: 'cage cleaning', blanket: 'blanket care', enrichment: 'enrichment' };
+    return groups.filter(([, values]) => values.length).map(([label, values]) => {
+      const outcome = values[0][1];
+      const combineCare = label === 'Care' && values.length > 1 && (outcome === 'Done' || outcome === 'Not done') &&
+        values.every(([, value]) => value === outcome);
+      let content;
+      if (combineCare) {
+        const tasks = new Intl.ListFormat('en-US').format(values.map(([key]) => careTaskLabels[key]));
+        const taskList = tasks[0].toUpperCase() + tasks.slice(1);
+        content = '<p class="history-care-summary">' + escape(taskList) + ' <strong>' +
+          (outcome === 'Done' ? 'completed' : 'not completed') + '</strong></p>';
+      } else {
+        content = historyTableValues(values);
+      }
+      return '<div class="history-recorded-group"><span class="history-recorded-label">' + escape(label) + '</span>' + content + '</div>';
+    }).join('');
+  }
+
+  function comparisonCells(observations, flags) {
+    const isFood = key => key === 'dryAppetite' || key === 'wetAppetite';
+    const drinking = observations.find(([key]) => key === 'water');
+    const values = [historyTableValues(observations.filter(([key]) => isFood(key))), drinking ? historyTableValue(drinking[1]) : '',
+      historyTableValues(observations.filter(([key]) => key !== 'water' && !isFood(key))) + flags];
+    return observationColumns.map(([, label], index) => '<td class="history-comparison-cell" role="cell">' +
+      '<span class="history-comparison-label" aria-hidden="true">' + label + '</span>' +
+      (values[index] || '<span class="history-table-empty" aria-hidden="true">—</span><span class="sr-only">Not recorded</span>') + '</td>').join('');
+  }
+
   function renderHistory() {
     const hasFilter = !!(dateFilter.value || kindFilter.value);
     byId('clear-history-date').hidden = !hasFilter;
@@ -193,10 +506,23 @@
     const status = byId('history-status');
     status.hidden = visible.length > 0;
     status.textContent = visible.length ? '' : entries.length ? 'No entries match these filters.' : 'No care entries yet.';
-    byId('history-entries').innerHTML = visible.map(entry => {
+    const compareObservations = kindFilter.value === 'observation';
+    const columns = [['date', 'Date & time'], ...(compareObservations ? observationColumns : [['recorded', 'Recorded']])];
+    historyTable.classList.toggle('history-table-comparison', compareObservations);
+    historyTable.querySelector('colgroup').innerHTML = columns.map(([key]) => '<col class="history-' + key + '-column">').join('');
+    historyTable.querySelector('thead tr').innerHTML = columns.map(([, label]) => '<th scope="col" role="columnheader">' + escape(label) + '</th>').join('');
+    const cards = [];
+    const rows = [];
+    visible.forEach(entry => {
       const title = entry.kind === 'weight' ? 'Weight' : entry.kind === 'observation'
         ? 'Observation' : 'Feeding exception';
-      const when = [dateLabel(entry.date), entry.shift].filter(Boolean).join(' · ');
+      const date = dateLabel(entry.date);
+      const timeLabel = entryTimeLabel(entry, { includeLogLabel: false });
+      const when = [date, timeLabel].filter(Boolean).join(' · ');
+      const fullTimeLabel = entryTimeLabel(entry);
+      const dateTime = escape(entry.time ? entry.date + 'T' + entry.time : entry.date);
+      const timestamp = '<time class="history-meta" datetime="' + dateTime + '"' +
+        (fullTimeLabel !== timeLabel ? ' title="' + escape(date + ' · ' + fullTimeLabel) + '"' : '') + '>' + escape(when) + '</time>';
       const observations = Object.entries(entry.observations || {});
       const healthCategories = Array.isArray(entry.healthCategories) ? entry.healthCategories : [];
       const flags = healthCategories.map(value => value[0].toUpperCase() + value.slice(1));
@@ -219,27 +545,43 @@
       const notes = entry.kind === 'exception' ? exceptionNotes(entry) :
         (entry.kind === 'weight' && entry.note ? '<p>' + escape(entry.note) + '</p>' : '');
       const loggedBy = entry.recordedBy ? '<p class="history-logged-by">Logged by ' + escape(entry.recordedBy) + '</p>' : '';
-      const result = entry.kind === 'weight' ? '<p class="history-result">' + escape(weightLabel(entry)) + '</p>' :
-        entry.kind === 'exception' ? '<p class="history-result">' +
-          escape([issueName(entry.issue), entry.otherDetails].filter(Boolean).join(' · ')) + '</p>' : '';
-      const details = detailValues || notes || loggedBy;
+      const resultText = entry.kind === 'weight' ? weightLabel(entry) : entry.kind === 'exception'
+        ? [issueName(entry.issue), entry.otherDetails].filter(Boolean).join(' · ') : observationSummary(entry);
+      const result = '<p class="history-result">' + escape(resultText) + '</p>';
+      const details = detailValues + (notes ? '<div class="history-notes">' + notes + '</div>' : '') + loggedBy;
+      const noteText = entry.kind === 'observation' ? concernText.map(text => '<p>' + escape(text) + '</p>').join('') : notes;
+      const tableNotes = noteText ? '<details class="history-table-notes"><summary aria-label="Notes for ' + escape(title + ' on ' + when) +
+        '">Notes</summary><div class="history-notes">' + noteText + '</div></details>' : '';
+      const tableType = compareObservations ? '' : '<span class="history-title">' + escape(title) + '</span>';
+      const attribution = entry.recordedBy ? '<span class="history-table-author">' + (compareObservations ? 'By ' : '') + escape(entry.recordedBy) + '</span>' : '';
+      let tableCells;
+      if (compareObservations) {
+        tableCells = comparisonCells(observations, flagMarkup);
+      } else {
+        const tableValues = entry.kind === 'observation' ? groupedHistoryValues(observations) : historyTableValues(observations);
+        const tableResult = entry.kind === 'observation' && tableValues ? '' : result;
+        tableCells = '<td class="history-table-summary" role="cell">' + flagMarkup + tableResult + tableValues + '</td>';
+      }
+      rows.push('<tr class="history-table-entry" role="row"><td class="history-table-date" role="cell">' + timestamp +
+        '<div class="history-table-meta"><div class="history-table-type">' + tableType + attribution + '</div>' + tableNotes + '</div></td>' + tableCells + '</tr>');
       if (entry.kind === 'observation') {
         const observationHeader = '<div class="history-card-heading history-card-heading-expandable"><span class="history-title">Observation</span>' +
-          '<time class="history-meta" datetime="' + escape(entry.date) + '">' + escape(when) + '</time>' +
+          timestamp +
           '<span class="history-expand-icon" aria-hidden="true"></span></div>';
-        const observationSummaryText = '<p class="history-result">' + escape(observationSummary(entry)) + '</p>';
-        const inset = detailValues || loggedBy ? '<div class="history-detail history-detail-inset">' + detailValues + loggedBy + '</div>' : '';
-        return '<li><details class="history-observation"><summary aria-label="Expand or collapse observation details">' + observationHeader + observationSummaryText +
-          '</summary>' + inset + '</details></li>';
+        const inset = details ? '<div class="history-detail history-detail-inset">' + details + '</div>' : '';
+        cards.push('<li><details class="history-observation"><summary aria-label="Expand or collapse observation details">' + observationHeader + result +
+          '</summary>' + inset + '</details></li>');
+      } else {
+        const header = '<div class="history-card-heading' + (details ? ' history-card-heading-expandable' : '') + '"><span class="history-title">' + escape(title) + '</span>' +
+          timestamp + (details ? '<span class="history-expand-icon" aria-hidden="true"></span>' : '') + '</div>';
+        const summary = flagMarkup + (visibleValues ? '<dl class="history-snapshot">' + visibleValues + '</dl>' : '') + result;
+        cards.push(details ? '<li><details><summary>' + header + summary + '</summary><div class="history-detail">' + details + '</div></details></li>' :
+          '<li><article>' + header + summary + '</article></li>');
       }
-      const header = '<div class="history-card-heading' + (details ? ' history-card-heading-expandable' : '') + '"><span class="history-title">' + escape(title) + '</span>' +
-        '<time class="history-meta" datetime="' + escape(entry.date) + '">' + escape(when) + '</time>' +
-        (details ? '<span class="history-expand-icon" aria-hidden="true"></span>' : '') + '</div>';
-      const summary = flagMarkup + (visibleValues ? '<dl class="history-snapshot">' + visibleValues + '</dl>' : '') + result;
-      if (!details) return '<li><article>' + header + summary + '</article></li>';
-      return '<li><details><summary>' + header + summary + '</summary><div class="history-detail">' + detailValues +
-        (notes ? '<div class="history-notes">' + notes + '</div>' : '') + loggedBy + '</div></details></li>';
-    }).join('');
+    });
+    historyCards.innerHTML = cards.join('');
+    historyRows.innerHTML = rows.join('');
+    updateHistoryLayout();
   }
 
   function exceptionNotes(entry) {
@@ -255,7 +597,9 @@
     const status = byId('history-status');
     status.textContent = 'Loading care history…';
     status.hidden = false;
-    byId('history-entries').replaceChildren();
+    historyCards.replaceChildren();
+    historyRows.replaceChildren();
+    updateHistoryLayout();
     try {
       const data = await request('/api/cat-history?cat=' + encodeURIComponent(catId));
       if (requestId !== historyRequest) return;
@@ -272,6 +616,8 @@
   }
 
   function selectCat(catId, focus = true) {
+    const isDifferentCat = selectedId !== catId;
+    closeLocationWeights();
     if (selectedId !== catId) closeEditor({ keepDraft: true });
     selectedId = catId;
     entries = [];
@@ -282,6 +628,10 @@
     renderRoster();
     renderProfile();
     loadHistory(catId);
+    if (isDifferentCat) {
+      animatePanel(byId('cat-profile'));
+      animatePanel(byId('profile-history'));
+    }
     if (focus) {
       const name = byId('selected-cat-name');
       name.focus({ preventScroll: true });
@@ -330,6 +680,10 @@
     editor.hidden = false;
     updateEditorControls();
     notice();
+    if ((kind === 'observation' || kind === 'weight') && desktopProfileLayout.matches && !entryOpenedOnDesktop) {
+      entryOpenedOnDesktop = true;
+      if (!rosterContent.hidden) setRosterExpanded(false, { animate: true });
+    }
     byId('editor-title').focus({ preventScroll: true });
   }
 
@@ -341,13 +695,14 @@
     if (kind === 'profile') {
       addTemplate('identity-fields');
       for (const field of ['name', 'location', 'chip', 'color', 'sex', 'diet', 'medications']) form.elements[field].value = cat?.[field] || '';
+      form.elements.spayNeuterStatus.value = cat?.spayNeuterStatus || 'Unknown';
       const locations = [...new Set([...commonLocations, ...sortedCats().map(item => item.location).filter(Boolean)])].sort(labelOrder);
       byId('cat-locations').replaceChildren(...locations.map(location => new Option(location)));
       updatePhoto(entryEditor.photo);
     } else {
       addTemplate('entry-fields');
       form.elements.date.value = form.elements.date.max = Care.localDate();
-      form.elements.shift.value = Care.localTime() < '12:00' ? 'AM' : 'PM';
+      form.elements.time.value = Care.localTime();
       form.elements.recordedBy.value = recordedBy;
       if (kind === 'observation') renderObservationFields();
       if (kind === 'weight') addTemplate('weight-fields');
@@ -524,10 +879,77 @@
 
   roster.addEventListener('click', event => {
     const cat = event.target.closest('[data-cat]');
-    if (cat && !saving) selectCat(cat.dataset.cat);
+    if (cat && !saving && !weightSheet.isSaving) selectCat(cat.dataset.cat);
   });
-  search.addEventListener('input', renderRoster);
-  locationFilter.addEventListener('change', renderRoster);
+  search.addEventListener('input', () => renderRoster({ resetScroll: true }));
+  rosterToggle.addEventListener('click', () => setRosterExpanded(rosterContent.hidden, { animate: true }));
+  desktopProfileLayout.addEventListener('change', ({ matches }) => {
+    if (!matches && rosterContent.hidden) setRosterExpanded(true);
+  });
+  const locationGridResize = new ResizeObserver(entries => entries.forEach(entry => syncLocationHighlights(entry.target)));
+  locationGrids.forEach(grid => locationGridResize.observe(grid));
+  locationFilter.addEventListener('pointerdown', event => {
+    suppressLocationClick = false;
+    const button = event.target.closest('button[data-location]');
+    if (!button || event.button !== 0 || !event.isPrimary || event.pointerType === 'touch' || locationFilter.disabled) return;
+    const grid = button.closest('.roster-location-grid');
+    locationDrag = {
+      pointerId: event.pointerId,
+      grid,
+      buttons: [...grid.querySelectorAll('button[data-location]')],
+      visited: new Set([button]),
+      selected: !selectedLocations.has(button.dataset.location),
+      last: { x: event.clientX, y: event.clientY },
+      active: false
+    };
+  });
+  window.addEventListener('pointermove', event => {
+    const drag = locationDrag;
+    if (!drag || event.pointerId !== drag.pointerId || !(event.buttons & 1)) return;
+    traceLocationDrag(drag, event);
+    if (!drag.active && drag.visited.size > 1) {
+      drag.active = true;
+      locationFilter.setPointerCapture?.(event.pointerId);
+    }
+  });
+  window.addEventListener('pointerup', event => {
+    const drag = locationDrag;
+    if (drag?.pointerId !== event.pointerId) return;
+    if (drag.active) traceLocationDrag(drag, event);
+    finishLocationDrag(true);
+  });
+  window.addEventListener('pointercancel', event => {
+    if (locationDrag?.pointerId === event.pointerId) finishLocationDrag(false);
+  });
+  locationFilter.addEventListener('lostpointercapture', event => {
+    if (locationDrag?.pointerId === event.pointerId) finishLocationDrag(false);
+  });
+  window.addEventListener('blur', () => finishLocationDrag(false));
+  locationFilter.addEventListener('click', event => {
+    if (suppressLocationClick && event.detail) {
+      suppressLocationClick = false;
+      return;
+    }
+    const action = event.target.closest('[data-select-group], [data-clear-group]');
+    if (action) {
+      const selectAll = action.hasAttribute('data-select-group');
+      const group = setLocationGroup(action, selectAll);
+      group.querySelector(selectAll ? '[data-clear-group]' : '[data-select-group]').focus({ preventScroll: true });
+      return;
+    }
+    const button = event.target.closest('button[data-location]');
+    if (!button) return;
+    setLocation(button, !selectedLocations.has(button.dataset.location));
+    updateLocationResults();
+  });
+  openWeights.addEventListener('click', () => showLocationWeights({ focus: true }));
+  byId('close-location-weights').addEventListener('click', () => {
+    closeLocationWeights();
+    renderRoster();
+    const target = byId('selected-cat-name') || (rosterContent.hidden ? rosterToggle : openWeights);
+    target.focus({ preventScroll: true });
+    target.scrollIntoView({ block: 'nearest' });
+  });
   overview.addEventListener('click', event => {
     const button = event.target.closest('[data-editor]');
     if (button) beginEditor(button.dataset.editor, selectedId, button.id);
@@ -538,7 +960,15 @@
     }
   });
   new ResizeObserver(updateMedicationDisclosure).observe(overview);
-  byId('add-cat').addEventListener('click', () => beginEditor('profile', '', 'add-cat'));
+  byId('add-cat').addEventListener('click', () => {
+    if (weightSheet.isSaving) return;
+    if (weightSheet.isOpen) {
+      closeLocationWeights();
+      renderRoster();
+    }
+    beginEditor('profile', '', 'add-cat');
+    if (!editor.hidden) byId('editor-title').scrollIntoView({ block: 'nearest' });
+  });
   byId('close-entry').addEventListener('click', () => closeEditor({ keepDraft: true, restoreFocus: true }));
   dateFilter.max = Care.localDate();
   dateFilter.addEventListener('change', () => { if (historyLoaded) renderHistory(); });
@@ -554,6 +984,7 @@
     data.profiles.forEach(profile => cats.set(profile.id, profile));
     updateLocationFilter();
     renderRoster();
+    locationFilter.disabled = false;
     byId('add-cat').disabled = false;
   }).catch(error => {
     byId('roster-status').textContent = 'Could not load cats.';

@@ -104,11 +104,20 @@ body[data-design=v3] .main-content { padding-top: 24px; }
 .editor { padding: 20px 24px 0; }
 .section-toolbar { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin-bottom: 15px; }
 .section-toolbar h2 { margin: 0 auto 0 0; font-size: 24px; }
-.location-chooser { background: var(--soft); border-radius: 7px; padding: 15px; margin-bottom: 15px; }
-.location-options { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; }
-.location-options[aria-label="Choose rooms"] { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+.location-chooser { container: location-chooser / inline-size; background: var(--soft); border-radius: 7px; padding: 15px; margin-bottom: 15px; }
+.location-options { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px; }
 .location-toggle { min-height: 60px; padding: 13px 16px; border-radius: 9px; font-size: 18px; font-weight: 500; }
 .location-toggle[aria-pressed=true] { background: var(--teal-soft); border-color: var(--teal); color: var(--teal); font-weight: 600; }
+.location-options.room-options { grid-template-columns: repeat(2, minmax(0, 1fr)) minmax(90px, 1fr); }
+.location-options .location-toggle { min-height: 44px; padding: 4px 8px; font-size: 16px; }
+@container location-chooser (min-width: 244px) {
+  .location-options, .location-options.room-options { grid-template-columns: repeat(5, minmax(0, 1fr)); }
+  .room-options [data-location="playroom"] { grid-column: span 2; }
+}
+@container location-chooser (min-width: 330px) {
+  .location-options { gap: 10px; }
+  .location-options .location-toggle { min-height: 52px; padding: 8px 20px; font-size: 18px; }
+}
 .check-label { display: flex; align-items: center; gap: 10px; min-height: 42px; }
 .task-summary { background: var(--soft); border-radius: 7px; padding: 16px; margin-top: 16px; min-width: 0; }
 .summary-columns { display: grid; gap: 18px; }
@@ -268,7 +277,6 @@ dialog p, dialog li { font-size: 18px; }
   .identity-row { grid-template-columns: 1fr 1fr; padding: 17px 16px; gap: 13px; }
   .identity-row .field:first-child { grid-column: 1 / -1; }
   .editor { padding: 17px 16px 0; }
-  .location-options, .location-options[aria-label="Choose rooms"] { grid-template-columns: 1fr 1fr; }
   .location-heading { display: grid; grid-template-columns: 14px minmax(0, 1fr); min-height: 56px; gap: 3px 8px; padding: 14px; }
   .group-caret { grid-column: 1; grid-row: 1; }
   .location-heading strong { grid-column: 2; grid-row: 1; }
@@ -287,6 +295,7 @@ dialog p, dialog li { font-size: 18px; }
   .cat-chip button { min-width: 38px; }
 }
 @media (max-width: 420px) {
+  .location-chooser { padding: 7px; }
   .care-choices { grid-template-columns: 1fr; }
   .cat-options { grid-template-columns: 1fr; }
 }

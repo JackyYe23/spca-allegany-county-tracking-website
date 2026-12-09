@@ -7,9 +7,11 @@
   <title>Cat Profiles — SPCA Serving Allegany County</title>
   <link rel="icon" href="assets/favicon.ico">
   <link rel="stylesheet" href="styles.css?v=52">
-  <link rel="stylesheet" href="cat-profiles.css?v=54">
-  <script src="care-model.js?v=52" defer></script>
-  <script src="cat-profiles.js?v=41" defer></script>
+  <link rel="stylesheet" href="cat-profiles.css?v=113">
+  <link rel="stylesheet" href="weights.css?v=6">
+  <script src="care-model.js?v=53" defer></script>
+  <script src="weights.js?v=6" defer></script>
+  <script src="cat-profiles.js?v=77" defer></script>
 </head>
 <body>
   <a class="skip-link" href="#profiles">Skip to cat profiles</a>
@@ -23,14 +25,62 @@
     <p id="profile-notice" class="profile-notice" role="status" hidden></p>
     <div class="profiles-layout">
       <section class="profile-panel roster-panel" aria-labelledby="roster-title">
-        <div class="profile-heading">
-          <h2 id="roster-title">Find a cat</h2>
-          <button type="button" class="editor-action" id="add-cat" aria-expanded="false" aria-controls="profile-editor" disabled>Add cat <span class="draft-marker" role="img" aria-label="Draft" hidden></span></button>
+        <div class="roster-heading">
+          <h2 id="roster-title">Find Cat</h2>
+          <button type="button" id="toggle-roster" aria-expanded="true" aria-controls="roster-content" aria-label="Collapse Find Cat" title="Collapse Find Cat" hidden>
+            <span class="roster-toggle-label" aria-hidden="true">Find Cat</span>
+            <span class="roster-toggle-icon" aria-hidden="true"></span>
+          </button>
         </div>
-        <label class="field">Search by name or chip<input type="search" id="roster-search" autocomplete="off"></label>
-        <label class="field">Location<select id="roster-location"><option value="">All locations</option></select></label>
-        <ul class="cat-roster" id="cat-roster" aria-label="Cats"></ul>
-        <p id="roster-status" class="profile-muted" role="status">Loading cats…</p>
+        <div id="roster-content">
+          <svg width="0" height="0" class="location-highlight-defs" aria-hidden="true">
+            <defs>
+              <filter id="location-highlight-outline" color-interpolation-filters="sRGB">
+                <feMorphology in="SourceAlpha" operator="dilate" radius="1" result="expanded" />
+                <feFlood class="location-highlight-edge" />
+                <feComposite in2="expanded" operator="in" result="outline" />
+                <feMerge><feMergeNode in="outline" /><feMergeNode in="SourceGraphic" /></feMerge>
+              </filter>
+            </defs>
+          </svg>
+          <label class="field" id="roster-search-field">Search by name or chip<input type="search" id="roster-search" placeholder="Enter name or chip" autocomplete="off"></label>
+          <fieldset id="roster-location" class="roster-location-options" aria-label="Filter by room or condo" disabled>
+            <fieldset class="roster-location-group" aria-labelledby="roster-rooms-label">
+              <div class="roster-location-heading">
+                <span id="roster-rooms-label">Rooms</span>
+                <div class="roster-group-actions">
+                  <button type="button" data-clear-group aria-label="Clear selected rooms" inert>Clear</button>
+                  <button type="button" data-select-group aria-label="Select all rooms">Select all</button>
+                </div>
+              </div>
+              <div id="roster-rooms" class="roster-location-grid"></div>
+            </fieldset>
+            <fieldset class="roster-location-group" aria-labelledby="roster-condos-label">
+              <div class="roster-location-heading">
+                <span id="roster-condos-label">Condos</span>
+                <div class="roster-group-actions">
+                  <button type="button" data-clear-group aria-label="Clear selected condos" inert>Clear</button>
+                  <button type="button" data-select-group aria-label="Select all condos">Select all</button>
+                </div>
+              </div>
+              <div id="roster-condos" class="roster-location-grid"></div>
+            </fieldset>
+            <fieldset class="roster-location-group" id="roster-other-locations" hidden>
+              <legend>Other locations</legend>
+              <div id="roster-other" class="roster-location-grid"></div>
+            </fieldset>
+          </fieldset>
+          <div id="location-weight-action" class="location-weight-action" inert>
+            <div><button type="button" class="primary-button" id="open-location-weights" aria-controls="weight-sheet" aria-expanded="false">Log weights</button></div>
+          </div>
+          <div class="roster-results" id="roster-results">
+            <ul class="cat-roster" id="cat-roster" aria-label="Cats"></ul>
+            <p id="roster-status" class="profile-muted" role="status">Loading cats…</p>
+          </div>
+          <div class="roster-actions">
+            <button type="button" class="editor-action" id="add-cat" aria-expanded="false" aria-controls="profile-editor" disabled>Add cat <span class="draft-marker" role="img" aria-label="Draft" hidden></span></button>
+          </div>
+        </div>
       </section>
       <div class="profile-content">
         <section class="profile-panel" id="cat-profile" aria-label="Selected cat">
@@ -57,9 +107,37 @@
               </div>
             </div>
             <p id="history-status" class="profile-muted" role="status"></p>
-            <ol id="history-entries" class="history-entries"></ol>
+            <div class="history-scroll">
+              <ol id="history-entries" class="history-entries"></ol>
+              <table id="history-table" class="history-table" role="table" aria-labelledby="history-title" hidden>
+                <colgroup></colgroup>
+                <thead role="rowgroup">
+                  <tr role="row"></tr>
+                </thead>
+                <tbody id="history-table-rows" role="rowgroup"></tbody>
+              </table>
+            </div>
           </section>
         </div>
+        <form class="profile-panel" id="weight-sheet" aria-labelledby="weight-location" novalidate hidden>
+          <div class="profile-heading">
+            <h2 id="weight-location" tabindex="-1"></h2>
+            <button type="button" id="close-location-weights">Back to cat search</button>
+          </div>
+          <div class="weight-location-choices" id="weight-location-choices" role="group" aria-label="Locations in this weight sheet" hidden></div>
+          <fieldset class="weight-sheet-fields" aria-label="Weigh-in details">
+            <label class="field">Your name<input name="recordedBy" required maxlength="120" autocomplete="name"></label>
+            <label class="field">Date<input type="date" name="date" required></label>
+            <label class="field">Time<input type="time" name="time" required></label>
+          </fieldset>
+          <p class="profile-muted weight-status" id="weight-room-status" role="status" hidden></p>
+          <ul class="weight-rows" id="weight-rows" aria-label="Cats and weights"></ul>
+          <div class="profile-submit-row" hidden>
+            <button class="primary-button" type="submit" id="save-weights">Save weights</button>
+          </div>
+          <p class="profile-muted weight-status" id="weight-status" role="status"></p>
+          <p class="profile-error weight-status" id="weight-error" role="alert" hidden></p>
+        </form>
       </div>
     </div>
   </main>
@@ -74,6 +152,7 @@
       <label class="field">Microchip<input name="chip" maxlength="80"></label>
       <label class="field">Color<input name="color" maxlength="80"></label>
       <label class="field">Sex<select name="sex"><option value="">Choose</option><option>Female</option><option>Male</option><option>Unknown</option></select></label>
+      <label class="field">Spay/neuter status<select name="spayNeuterStatus"><option>Unknown</option><option>Spayed</option><option>Neutered</option><option>Intact</option></select></label>
     </div>
     <datalist id="cat-locations"></datalist>
     <label class="field">Special diet<textarea name="diet" maxlength="500" rows="2"></textarea></label>
@@ -88,7 +167,7 @@
     <div class="profile-form-grid entry-date-fields">
       <label class="field">Your name<input name="recordedBy" required maxlength="120" autocomplete="name"></label>
       <label class="field">Date<input type="date" name="date" required></label>
-      <label class="field">Shift<select name="shift" required><option>AM</option><option>PM</option></select></label>
+      <label class="field">Time<input type="time" name="time" required></label>
     </div>
   </template>
   <template id="weight-fields">
@@ -100,6 +179,19 @@
         <label class="field entry-full-width">Notes<textarea name="note" maxlength="2000" rows="2"></textarea></label>
       </div>
     </section>
+  </template>
+  <template id="weight-row">
+    <li class="weight-row">
+      <div class="weight-cat">
+        <img class="cat-photo" alt="" width="48" height="48">
+        <strong></strong>
+      </div>
+      <div class="weight-entry-fields">
+        <label class="field">lb<input name="pounds" type="number" min="0" max="100" step="1" inputmode="numeric"></label>
+        <label class="field">oz<input name="ounces" type="number" min="0" max="15" step="1" inputmode="numeric"></label>
+      </div>
+      <span class="weight-row-status"></span>
+    </li>
   </template>
 </body>
 </html>

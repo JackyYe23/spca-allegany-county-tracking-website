@@ -8,7 +8,8 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 
 PROFILE_FIELDS = {'name': 120, 'location': 120, 'chip': 80, 'color': 80, 'sex': 40,
-                  'diet': 500, 'medications': 1000}
+                  'spayNeuterStatus': 12, 'diet': 500, 'medications': 1000}
+SPAY_NEUTER_OPTIONS = {'Spayed', 'Neutered', 'Intact', 'Unknown'}
 OBSERVATION_CHOICES = {
     'dryAppetite': {'Ate well', 'Ate some', 'Did not eat', 'Not offered'},
     'wetAppetite': {'Ate well', 'Ate some', 'Did not eat', 'Not offered'},
@@ -53,6 +54,9 @@ def validated_profile(value):
     profile['id'] = identifier(value.get('id'))
     if not profile['name']:
         raise ValueError('Enter a cat name.')
+    profile['spayNeuterStatus'] = profile['spayNeuterStatus'] or 'Unknown'
+    if profile['spayNeuterStatus'] not in SPAY_NEUTER_OPTIONS:
+        raise ValueError('Choose a valid spay/neuter status.')
     photo = clean_text(value.get('photo', ''), 320_000)
     if photo:
         prefix = 'data:image/jpeg;base64,'
@@ -71,6 +75,7 @@ class CatProfileStore:
                 cat_id TEXT NOT NULL, id TEXT NOT NULL, observed_date TEXT NOT NULL, payload TEXT NOT NULL,
                 PRIMARY KEY (cat_id, id))''')
             db.execute('CREATE INDEX IF NOT EXISTS cat_history_entry_id ON cat_history (id)')
+            db.execute('CREATE INDEX IF NOT EXISTS cat_history_observed_date ON cat_history (observed_date)')
 
     def list_profiles(self):
         with self.records.connect() as db:
@@ -84,28 +89,62 @@ class CatProfileStore:
         return profile
 
     def save_entry(self, value):
+        entry = self._validated_entry(value)
+        return {'saved': len(self._save_entries([entry]))}
+
+    def save_weights(self, values):
+        if not isinstance(values, list) or not values or any(
+            not isinstance(value, dict) or value.get('kind') != 'weight' for value in values
+        ):
+            raise ValueError('Enter at least one weight.')
+        entries = [self._validated_entry(value) for value in values]
+        ids = {entry['id'] for entry, _ in entries}
+        cats = {entry['catId'] for entry, _ in entries}
+        sheet = {(entry['date'], entry['recordedBy'], entry.get('time') or entry.get('shift')) for entry, _ in entries}
+        if len(ids) != len(entries) or len(cats) != len(entries) or len(sheet) != 1:
+            raise ValueError('Enter one weight per cat for the selected date and time.')
+        return self._save_entries(entries)
+
+    def weights(self, date_text):
+        self._validated_date(date_text)
+        with self.records.connect() as db:
+            entries = [json.loads(row[0]) for row in db.execute(
+                'SELECT payload FROM cat_history WHERE observed_date = ?', (date_text,))]
+        return [entry for entry in entries if entry['kind'] == 'weight']
+
+    @staticmethod
+    def _validated_date(date_text):
+        try:
+            observed = date.fromisoformat(date_text)
+        except (ValueError, TypeError):
+            raise ValueError('Choose a valid date.') from None
+        if observed.isoformat() != date_text or observed > eastern_today():
+            raise ValueError('Choose today or an earlier date.')
+
+    def _validated_entry(self, value):
         if not isinstance(value, dict):
             raise ValueError('Enter an observation, weight, or feeding exception.')
         entry_id = identifier(value.get('id'))
         kind = value.get('kind')
         date_text = value.get('date')
-        try:
-            observed = date.fromisoformat(date_text)
-        except (ValueError, TypeError):
-            raise ValueError('Choose a valid observation date.') from None
-        if observed.isoformat() != date_text or observed > eastern_today():
-            raise ValueError('Choose today or an earlier date.')
+        self._validated_date(date_text)
         name = clean_text(value.get('recordedBy', ''), 120)
         if not name:
             raise ValueError('Enter your name.')
         targets = value.get('cats')
         if not isinstance(targets, list) or len(targets) != 1:
             raise ValueError('Choose the selected cat for this entry.')
-        shift = value.get('shift', '')
-        if shift not in ('AM', 'PM'):
-            raise ValueError('Choose AM or PM.')
-        entry = {'id': entry_id, 'kind': kind, 'date': date_text, 'shift': shift, 'recordedBy': name,
+        entry = {'id': entry_id, 'kind': kind, 'date': date_text, 'recordedBy': name,
                  'note': clean_text(value.get('note', ''), 2000)}
+        if 'time' in value:
+            time_text = value['time']
+            if not isinstance(time_text, str) or not re.fullmatch(r'(?:[01][0-9]|2[0-3]):[0-5][0-9]', time_text):
+                raise ValueError('Enter a valid time.')
+            entry['time'] = time_text
+        elif value.get('shift') in ('AM', 'PM'):
+            entry['shift'] = value['shift']
+        else:
+            raise ValueError('Enter a valid time.')
         if kind == 'observation':
             fields = value.get('observations')
             if not isinstance(fields, dict) or any(
@@ -133,39 +172,35 @@ class CatProfileStore:
         else:
             raise ValueError('Feeding exceptions must be entered through the feeding workflow.')
 
-        payloads = {}
-        samples = {}
-        for target in targets:
-            if not isinstance(target, dict):
-                raise ValueError('Choose the cats for this entry.')
-            cat_id = identifier(target.get('id'))
-            if cat_id in payloads:
-                raise ValueError('Choose each cat once.')
-            payloads[cat_id] = {**entry, 'catId': cat_id}
-            samples[cat_id] = target.get('sample')
+        target = targets[0]
+        if not isinstance(target, dict):
+            raise ValueError('Choose the selected cat for this entry.')
+        return {**entry, 'catId': identifier(target.get('id'))}, target.get('sample')
 
+    def _save_entries(self, entries):
+        results = []
         with self.records.connect() as db:
-            # Profile observations and weights are saved for one selected cat.
             db.execute('BEGIN IMMEDIATE')
-            saved = {cat_id: json.loads(payload) for cat_id, payload in db.execute(
-                'SELECT cat_id, payload FROM cat_history WHERE id = ?', (entry_id,))}
-            if saved:
-                for item in saved.values():
-                    item.pop('recordedAt', None)
-                if saved != payloads:
-                    raise ValueError('This entry was already saved with different details. Check care history before saving again.')
-                return {'saved': len(saved)}
             recorded_at = datetime.now(timezone.utc).isoformat()
-            for cat_id, payload in payloads.items():
+            for entry, sample in entries:
+                cat_id = entry['catId']
+                saved = [json.loads(row[0]) for row in db.execute(
+                    'SELECT payload FROM cat_history WHERE id = ?', (entry['id'],))]
+                if saved:
+                    if len(saved) != 1 or {key: value for key, value in saved[0].items() if key != 'recordedAt'} != entry:
+                        raise ValueError('This entry was already saved with different details. Check care history before saving again.')
+                    results.append(saved[0])
+                    continue
                 if not db.execute('SELECT 1 FROM cat_profiles WHERE id = ?', (cat_id,)).fetchone():
-                    sample = samples[cat_id]
                     if not cat_id.startswith('sample-') or not isinstance(sample, dict):
                         raise ValueError('Save the cat profile first.')
                     profile = validated_profile({'id': cat_id, 'name': sample.get('name'), 'location': sample.get('location', '')})
                     db.execute('INSERT INTO cat_profiles (id, payload) VALUES (?, ?)', (cat_id, json.dumps(profile)))
+                payload = {**entry, 'recordedAt': recorded_at}
                 db.execute('INSERT INTO cat_history (cat_id, id, observed_date, payload) VALUES (?, ?, ?, ?)',
-                           (cat_id, entry_id, date_text, json.dumps({**payload, 'recordedAt': recorded_at})))
-        return {'saved': len(payloads)}
+                           (cat_id, entry['id'], entry['date'], json.dumps(payload)))
+                results.append(payload)
+        return results
 
     def history(self, cat_id):
         identifier(cat_id)
@@ -189,7 +224,11 @@ class CatProfileStore:
             entry.get('kind') == 'exception' and self._exception_fingerprint(entry) in fingerprints
         )]
         entries.extend(checklist_entries)
-        return sorted(entries, key=lambda entry: (entry['date'], entry.get('shift', ''), entry['recordedAt']), reverse=True)
+        # Older entries still sort into their morning or afternoon group without gaining an exact time.
+        legacy_order = {'AM': '00:00', 'PM': '12:00'}
+        return sorted(entries, key=lambda entry: (
+            entry['date'], entry.get('time') or legacy_order.get(entry.get('shift'), ''), entry['recordedAt']
+        ), reverse=True)
 
     @staticmethod
     def _exception_fingerprint(entry):

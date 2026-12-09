@@ -194,7 +194,7 @@ test('feeding and enrichment can both be recorded again after a saved round', ()
   const second = Care.buildSubmission(next, snapshot, new Date('2026-10-07T16:30:00Z'));
   assert.deepEqual(second.entries.map(entry => entry.kind), ['feeding-check', 'enrichment']);
   assert.deepEqual(second.entries[0].catIds, first.entries[0].catIds);
-  assert.equal(Care.percent(next, Care.daySnapshot([first, second], date), Care.sectionById('condos-care')), 50);
+  assert.equal(Care.percent(next, Care.daySnapshot([first, second], date), Care.sectionById('condos-care')), 10);
 });
 
 test('feeding and enrichment keep their own latest completion metadata after out-of-order imports', () => {
@@ -216,7 +216,7 @@ test('feeding and enrichment keep their own latest completion metadata after out
   assert.equal(snapshot.feeding.get('condos-care|condo-2').volunteerName, 'River');
   assert.equal(snapshot.enrichment.get('condos-care|condo-2').volunteerName, 'Morgan');
   assert.equal(snapshot.feeding.has('condos-care|condo-1'), false);
-  assert.equal(Care.percent(draft(), snapshot, Care.sectionById('condos-care')), 50);
+  assert.equal(Care.percent(draft(), snapshot, Care.sectionById('condos-care')), 10);
 });
 
 test('condo enrichment is independent of feeding and invalid optional entries do not block valid work', () => {
@@ -229,7 +229,7 @@ test('condo enrichment is independent of feeding and invalid optional entries do
   const saved = Care.buildSubmission(work, empty(), now);
   assert.deepEqual(saved.entries.map(entry => entry.kind), ['enrichment']);
   assert.equal(Care.careComplete(work, empty(), section, 'condo-1', 'feeding'), false);
-  assert.equal(Care.percent(work, empty(), section), 25);
+  assert.equal(Care.percent(work, empty(), section), 5);
   const next = Care.clearSubmitted(work, saved, 'next');
   assert.equal(Care.getRecord(next, section.id, 'condo-1').exceptions.length, 1);
 });
@@ -549,9 +549,9 @@ test('task-first summaries retain complete recorded and not-recorded location li
   const items = Care.taskSummary(work, empty(), care, care.locations).items;
   assert.deepEqual(items.map(item => item.text), ['Enrichment time', 'Feeding & drinking check']);
   assert.deepEqual(items[0].recordedLocations.map(location => location.id), ['condo-2']);
-  assert.deepEqual(items[0].notRecordedLocations.map(location => location.id), ['condo-1']);
+  assert.deepEqual(items[0].notRecordedLocations.map(location => location.id), ['condo-1', 'condo-3', 'condo-4', 'condo-5', 'condo-6', 'condo-7', 'condo-8', 'condo-9', 'condo-10']);
   assert.deepEqual(items[1].recordedLocations, []);
-  assert.equal(items[1].notRecordedLocations.length, 2);
+  assert.equal(items[1].notRecordedLocations.length, 10);
   const cleaning = Care.sectionById('rooms-cleaning');
   cleaning.locations.forEach(location => { Care.getRecord(work, cleaning.id, location.id, true).tasks['sweep-room'] = true; });
   const sweep = Care.taskSummary(work, empty(), cleaning, cleaning.locations).items.find(item => item.id === 'sweep-room');
@@ -624,14 +624,18 @@ test('a feeding round covers every room and condo without inventing cleaning or 
   const work = draft(); work.name = 'Feeding volunteer';
   Care.setFeedingRound(work, true, now);
   const restored = Care.normalizeDraft(work, date, 'restore');
-  assert.equal(Care.feedingLocations.length, 11);
+  assert.equal(Care.feedingLocations.length, 19);
   assert.equal(restored.locations.rooms.length, 9);
-  assert.equal(restored.locations.condos.length, 2);
+  assert.equal(restored.locations.condos.length, 10);
   assert.deepEqual(restored.selected['rooms-cleaning'], []);
   assert.deepEqual(restored.selected['condos-cleaning'], []);
   const saved = Care.buildSubmission(restored, empty(), new Date('2026-10-07T16:30:00Z'));
-  assert.equal(saved.entries.length, 11);
+  assert.equal(saved.entries.length, 19);
   assert.ok(saved.entries.every(entry => entry.kind === 'feeding-check' && entry.checkedAt === now.toISOString()));
+  const condoTen = saved.entries.find(entry => entry.locationId === 'condo-10');
+  assert.equal(condoTen.scope, 'all');
+  assert.deepEqual(condoTen.catIds, []);
+  assert.equal(Care.daySnapshot([saved], date).feeding.get('condos-care|condo-10').scope, 'all');
   assert.equal(saved.startTime, '11:30');
   assert.equal(saved.submittedAt, '2026-10-07T16:30:00.000Z');
   const cleared = Care.clearSubmitted(restored, saved, 'second-round');
