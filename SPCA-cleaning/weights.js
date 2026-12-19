@@ -1,6 +1,6 @@
 'use strict';
 
-window.createSPCAWeightSheet = ({ catsAtLocation, request, weightLabel, formatTime, animatePanel, onSaved, onSaving }) => {
+window.createSPCAWeightSheet = ({ catsAtLocation, request, weightLabel, dateLabel, formatTime, syncTimeLimits, animatePanel, onSaved, onSaving }) => {
   const Care = window.SPCACare;
   const form = document.getElementById('weight-sheet');
   const fields = form.elements;
@@ -11,16 +11,19 @@ window.createSPCAWeightSheet = ({ catsAtLocation, request, weightLabel, formatTi
   const status = document.getElementById('weight-status');
   const error = document.getElementById('weight-error');
   const title = document.getElementById('weight-location');
-  const back = document.getElementById('close-location-weights');
+  const empty = document.getElementById('weight-empty');
+  const details = form.querySelector('.weight-sheet-fields');
   const choices = document.getElementById('weight-location-choices');
   const roomStatus = document.getElementById('weight-room-status');
   const drafts = new Map();
   const savedWeights = new Map();
+  let latestWeights = null;
   const timeFormat = new Intl.DateTimeFormat('en-US', { timeZone: Care.TIME_ZONE, timeStyle: 'short' });
   let weightRequest = 0;
   let saving = false;
   let catsByLocation = new Map();
   let activeLocation = '';
+  let scheduleEdited = false;
 
   const rowKey = catId => Care.key(fields.date.value, catId);
   const rowDraft = row => drafts.get(rowKey(row.dataset.catId));
@@ -33,9 +36,30 @@ window.createSPCAWeightSheet = ({ catsAtLocation, request, weightLabel, formatTi
   function renderRowStatus(row) {
     const draft = rowDraft(row);
     const entry = savedWeights.get(rowKey(row.dataset.catId));
-    const saved = entry ? (draft ? 'Last saved' : 'Saved') + ' · ' + weightLabel(entry) + ' · ' +
-      (entry.time ? formatTime(entry.time) : timeFormat.format(new Date(entry.recordedAt))) : '';
-    row.querySelector('.weight-row-status').textContent = [draft ? 'Unsaved' : '', saved].filter(Boolean).join(' · ');
+    const latest = latestWeights?.get(row.dataset.catId);
+    const rowStatus = row.querySelector('.weight-row-status');
+    const parts = draft ? ['Unsaved'] : [];
+    if (entry) {
+      parts.push(draft ? 'Last saved' : 'Saved');
+      if (!latest || entry.date !== latest.date || weightLabel(entry) !== weightLabel(latest)) {
+        parts.push(weightLabel(entry));
+      }
+      parts.push(entry.time ? formatTime(entry.time) : timeFormat.format(new Date(entry.recordedAt)));
+    }
+    rowStatus.textContent = parts.join(' · ');
+    rowStatus.hidden = !parts.length;
+
+    const history = row.querySelector('.weight-last');
+    const value = history.querySelector('.weight-last-value');
+    const date = history.querySelector('.weight-last-date');
+    history.hidden = !latestWeights;
+    history.querySelector('.weight-last-empty').hidden = Boolean(latest);
+    value.hidden = date.hidden = !latest;
+    if (latest) {
+      value.textContent = weightLabel(latest);
+      date.dateTime = latest.date;
+      date.textContent = dateLabel(latest.date);
+    }
   }
 
   function rememberWeights(entries) {
@@ -53,6 +77,8 @@ window.createSPCAWeightSheet = ({ catsAtLocation, request, weightLabel, formatTi
       row.dataset.catId = cat.id;
       row.querySelector('img').src = cat.photo || 'assets/cat-placeholder.png';
       row.querySelector('strong').textContent = cat.name;
+      row.querySelector('.weight-new').setAttribute('aria-label', 'New weight for ' + cat.name);
+      row.querySelector('.weight-last').setAttribute('aria-label', 'Last weight for ' + cat.name);
       const draft = rowDraft(row);
       for (const input of row.querySelectorAll('input')) {
         input.setAttribute('aria-label', (input.name === 'pounds' ? 'Pounds for ' : 'Ounces for ') + cat.name);
@@ -85,16 +111,25 @@ window.createSPCAWeightSheet = ({ catsAtLocation, request, weightLabel, formatTi
     if (form.hidden || saveRow.hidden || !fields.date.value || !fields.date.validity.valid) return;
     try {
       const data = await request('/api/cat-weights?date=' + encodeURIComponent(fields.date.value));
-      if (requestId === weightRequest) rememberWeights(data.entries);
+      if (requestId !== weightRequest) return;
+      if (Array.isArray(data.latestWeights)) {
+        latestWeights = new Map(data.latestWeights.map(entry => [entry.catId, entry]));
+      }
+      rememberWeights(data.entries);
     } catch {
       if (requestId === weightRequest) showError('Could not load saved weights. Open the weight sheet again to retry.');
     }
   }
 
-  fields.date.value = fields.date.max = Care.localDate();
-  fields.time.value = Care.localTime();
+  details.addEventListener('focusin', event => {
+    if (event.target === fields.date || event.target === fields.time) syncTimeLimits(fields);
+  });
+  details.addEventListener('input', event => {
+    if (event.target === fields.date || event.target === fields.time) scheduleEdited = true;
+  });
 
   fields.date.addEventListener('change', () => {
+    syncTimeLimits(fields);
     showError();
     status.textContent = '';
     renderRows();
@@ -125,6 +160,7 @@ window.createSPCAWeightSheet = ({ catsAtLocation, request, weightLabel, formatTi
       fields.recordedBy.focus();
       return;
     }
+    syncTimeLimits(fields);
     if (!fields.date.reportValidity() || !fields.time.reportValidity()) return;
     const options = { date: fields.date.value, time: fields.time.value, recordedBy };
     const entries = [];
@@ -159,7 +195,6 @@ window.createSPCAWeightSheet = ({ catsAtLocation, request, weightLabel, formatTi
     saving = true;
     onSaving(true);
     save.textContent = 'Saving…';
-    back.disabled = true;
     const controls = [...form.querySelectorAll('fieldset, .weight-row input, #save-weights, #weight-location-choices button')];
     controls.forEach(control => { control.disabled = true; });
     try {
@@ -169,11 +204,11 @@ window.createSPCAWeightSheet = ({ catsAtLocation, request, weightLabel, formatTi
       renderRows();
       status.textContent = data.entries.length === 1 ? '1 weight saved.' : data.entries.length + ' weights saved.';
       onSaved(data.entries, recordedBy);
+      loadWeights();
     } catch (failure) {
       showError(failure.message || 'Could not save weights. Try again.');
     } finally {
       controls.forEach(control => { control.disabled = false; });
-      back.disabled = false;
       save.textContent = 'Save weights';
       saving = false;
       onSaving(false);
@@ -184,12 +219,16 @@ window.createSPCAWeightSheet = ({ catsAtLocation, request, weightLabel, formatTi
     get isOpen() { return !form.hidden; },
     get isSaving() { return saving; },
     open(locations, recordedBy) {
+      const starting = form.hidden || !catsByLocation.size;
       catsByLocation = new Map(locations.map(location => [location, catsAtLocation(location)]));
+      const hasLocations = locations.length > 0;
       title.textContent = locations.length === 1 ? locations[0] + ' weights' : 'Location weights';
       form.hidden = false;
+      empty.hidden = hasLocations;
+      details.hidden = !hasLocations;
       saveRow.hidden = ![...catsByLocation.values()].some(cats => cats.length);
       status.textContent = '';
-      choices.hidden = locations.length === 1;
+      choices.hidden = locations.length < 2;
       choices.replaceChildren(...locations.map(location => {
         const button = document.createElement('button');
         button.type = 'button';
@@ -197,9 +236,20 @@ window.createSPCAWeightSheet = ({ catsAtLocation, request, weightLabel, formatTi
         button.textContent = location;
         return button;
       }));
-      fields.date.max = Care.localDate();
-      fields.recordedBy.value ||= recordedBy;
       showError();
+      if (!hasLocations) {
+        ++weightRequest;
+        roomStatus.hidden = true;
+        rows.replaceChildren();
+        return;
+      }
+      const now = new Date();
+      if (starting && !scheduleEdited && !drafts.size) {
+        fields.date.value = Care.localDate(now);
+        fields.time.value = Care.localTime(now);
+      }
+      syncTimeLimits(fields, now);
+      fields.recordedBy.value ||= recordedBy;
       showRoom(catsByLocation.has(activeLocation) ? activeLocation : locations[0]);
       loadWeights();
     },

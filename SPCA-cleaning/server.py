@@ -89,7 +89,7 @@ class CareHandler(SimpleHTTPRequestHandler):
                     self.send_json(200, {'profiles': self.cat_profiles.list_profiles()})
                 elif path == '/api/cat-weights':
                     date_text = parse_qs(url.query).get('date', [''])[0]
-                    self.send_json(200, {'entries': self.cat_profiles.weights(date_text)})
+                    self.send_json(200, self.cat_profiles.weights(date_text))
                 else:
                     cat_id = parse_qs(url.query).get('cat', [''])[0]
                     self.send_json(200, {'entries': self.cat_profiles.history(cat_id)})

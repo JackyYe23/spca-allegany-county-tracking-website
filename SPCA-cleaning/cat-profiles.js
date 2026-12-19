@@ -17,10 +17,12 @@
   const locationFilter = byId('roster-location');
   const locationGrids = [...locationFilter.querySelectorAll('.roster-location-grid')];
   const selectedLocations = new Set();
+  const weightLocations = new Set();
+  const locationSelection = () => weightSheet.isOpen ? weightLocations : selectedLocations;
   let entryOpenedOnDesktop = false;
   let locationDrag = null;
   let suppressLocationClick = false;
-  const weightAction = byId('location-weight-action');
+  const findCat = byId('show-cat-profiles');
   const openWeights = byId('open-location-weights');
   const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)');
   const panelAnimations = new WeakMap();
@@ -81,17 +83,26 @@
     catsAtLocation: location => sortedCats().filter(cat => cat.location === location),
     request,
     weightLabel,
+    dateLabel,
     formatTime,
+    syncTimeLimits,
     animatePanel,
     onSaved(savedEntries, name) {
       recordedBy = name;
       if (savedEntries.some(entry => entry.catId === selectedId)) loadHistory(selectedId);
     },
     onSaving(isSaving) {
-      locationFilter.disabled = openWeights.disabled = byId('add-cat').disabled = isSaving;
+      locationFilter.disabled = findCat.disabled = openWeights.disabled = byId('add-cat').disabled = isSaving;
       roster.inert = isSaving;
     }
   });
+
+  function syncTimeLimits(fields, now = new Date()) {
+    const today = Care.localDate(now);
+    fields.date.max = today;
+    if (fields.date.value === today) fields.time.max = Care.localTime(now);
+    else fields.time.removeAttribute('max');
+  }
 
   async function request(path, payload) {
     const options = payload ? { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload) } : {};
@@ -136,15 +147,18 @@
     const condos = Care.condos.map(location => location.name);
     const other = [...new Set(sortedCats().map(cat => cat.location).filter(location => location && !rooms.includes(location) && !condos.includes(location)))].sort(labelOrder);
     const locations = [...rooms, ...condos, ...other];
-    for (const location of selectedLocations) {
-      if (!locations.includes(location)) selectedLocations.delete(location);
+    for (const selection of [selectedLocations, weightLocations]) {
+      for (const location of selection) {
+        if (!locations.includes(location)) selection.delete(location);
+      }
     }
+    const selection = locationSelection();
     for (const [id, group] of [['roster-rooms', rooms], ['roster-condos', condos], ['roster-other', other]]) {
       const highlight = '<svg class="location-highlight-layer" aria-hidden="true"><g filter="url(#location-highlight-outline)"></g></svg>';
       byId(id).innerHTML = highlight + group.map(location => {
         const number = id === 'roster-other' ? '' : /^(?:Room|Condo) (\d+)$/.exec(location)?.[1];
         const button = '<button type="button" class="location-toggle" data-location="' + escape(location) +
-          '" aria-label="' + escape(location) + '" aria-pressed="' + selectedLocations.has(location) + '">' +
+          '" aria-label="' + escape(location) + '" aria-pressed="' + selection.has(location) + '">' +
           escape(number || location) + '</button>';
         return id === 'roster-rooms' && location === 'Playroom'
           ? '<div class="roster-playroom-row">' + button + '</div>' : button;
@@ -152,14 +166,22 @@
     }
     byId('roster-other-locations').hidden = !other.length;
     syncLocationGroups();
-    updateWeightButton();
+  }
+
+  function syncLocationSelection() {
+    const selection = locationSelection();
+    for (const button of locationFilter.querySelectorAll('[data-location]')) {
+      button.setAttribute('aria-pressed', String(selection.has(button.dataset.location)));
+    }
+    syncLocationGroups();
   }
 
   function syncLocationGroups() {
+    const selection = locationSelection();
     for (const selectAll of locationFilter.querySelectorAll('[data-select-group]')) {
       const group = selectAll.closest('.roster-location-group');
       const buttons = [...group.querySelectorAll('[data-location]')];
-      const count = buttons.filter(button => selectedLocations.has(button.dataset.location)).length;
+      const count = buttons.filter(button => selection.has(button.dataset.location)).length;
       selectAll.inert = count === buttons.length;
       group.querySelector('[data-clear-group]').inert = !count;
     }
@@ -212,8 +234,8 @@
 
   function setLocation(button, selected) {
     button.setAttribute('aria-pressed', String(selected));
-    if (selected) selectedLocations.add(button.dataset.location);
-    else selectedLocations.delete(button.dataset.location);
+    if (selected) locationSelection().add(button.dataset.location);
+    else locationSelection().delete(button.dataset.location);
   }
 
   function setLocationGroup(control, selected) {
@@ -266,7 +288,7 @@
     if (!drag?.active) return;
     for (const button of drag.visited) {
       if (commit) setLocation(button, drag.selected);
-      else button.setAttribute('aria-pressed', String(selectedLocations.has(button.dataset.location)));
+      else button.setAttribute('aria-pressed', String(locationSelection().has(button.dataset.location)));
     }
     if (commit) {
       // Ignore the separate click generated when the pointer is released after a drag.
@@ -277,45 +299,36 @@
 
   function updateLocationResults() {
     syncLocationGroups();
-    if (weightSheet.isOpen && selectedLocations.size) {
-      showLocationWeights();
-      return;
-    }
-    closeLocationWeights();
-    updateWeightButton();
-    renderRoster({ animate: true, resetScroll: true });
+    if (weightSheet.isOpen) weightSheet.open([...weightLocations].sort(labelOrder), recordedBy);
+    else renderRoster({ animate: true, resetScroll: true });
   }
 
-  function updateWeightButton() {
-    weightAction.inert = !selectedLocations.size || weightSheet.isOpen;
-    openWeights.setAttribute('aria-expanded', String(weightSheet.isOpen));
+  function updateWorkspace() {
+    const weighing = weightSheet.isOpen;
+    byId('roster-title').textContent = weighing ? 'Weigh-in locations' : 'Find Cat';
+    byId('cat-profile').hidden = byId('profile-history-slot').hidden = weighing;
+    byId('roster-search-field').hidden = byId('roster-results').hidden = byId('roster-actions').hidden = weighing;
+    findCat.setAttribute('aria-pressed', String(!weighing));
+    openWeights.setAttribute('aria-pressed', String(weighing));
+    locationFilter.setAttribute('aria-label', weighing ? 'Choose rooms or condos to weigh' : 'Filter by room or condo');
+    syncLocationSelection();
   }
 
-  function showLocationWeights({ focus = false } = {}) {
-    if (saving || weightSheet.isSaving || !selectedLocations.size) return;
-    const firstOpen = !weightSheet.isOpen;
+  function showLocationWeights() {
+    if (saving || weightSheet.isOpen) return;
+    finishLocationDrag(false);
     closeEditor({ keepDraft: true });
     notice();
-    byId('cat-profile').hidden = byId('profile-history-slot').hidden = true;
-    byId('roster-search-field').hidden = byId('roster-results').hidden = true;
-    byId('close-location-weights').textContent = selectedId ? 'Back to profile' : 'Back to cat search';
-    weightSheet.open([...selectedLocations].sort(labelOrder), recordedBy);
-    updateWeightButton();
-    renderRoster();
-    if (firstOpen) animatePanel(byId('weight-sheet'));
-    if (focus) {
-      const heading = byId('weight-location');
-      heading.focus({ preventScroll: true });
-      heading.scrollIntoView({ block: 'nearest' });
-    }
+    weightSheet.open([...weightLocations].sort(labelOrder), recordedBy);
+    updateWorkspace();
+    animatePanel(byId('weight-sheet'));
   }
 
   function closeLocationWeights() {
-    if (!weightSheet.isOpen) return;
+    if (!weightSheet.isOpen || weightSheet.isSaving) return;
+    finishLocationDrag(false);
     weightSheet.close();
-    byId('cat-profile').hidden = byId('profile-history-slot').hidden = false;
-    byId('roster-search-field').hidden = byId('roster-results').hidden = false;
-    updateWeightButton();
+    updateWorkspace();
     animatePanel(byId('cat-profile'));
     animatePanel(byId('profile-history'));
   }
@@ -672,7 +685,7 @@
       entryEditor = draft;
       form.append(draft.fields);
       delete draft.fields;
-      if (kind !== 'profile') form.elements.date.max = Care.localDate();
+      if (kind !== 'profile') syncTimeLimits(form.elements);
     } else {
       createEditor(kind, catId, opener, key);
     }
@@ -701,8 +714,10 @@
       updatePhoto(entryEditor.photo);
     } else {
       addTemplate('entry-fields');
-      form.elements.date.value = form.elements.date.max = Care.localDate();
-      form.elements.time.value = Care.localTime();
+      const now = new Date();
+      form.elements.date.value = Care.localDate(now);
+      form.elements.time.value = Care.localTime(now);
+      syncTimeLimits(form.elements, now);
       form.elements.recordedBy.value = recordedBy;
       if (kind === 'observation') renderObservationFields();
       if (kind === 'weight') addTemplate('weight-fields');
@@ -812,6 +827,8 @@
     event.preventDefault();
     if (!entryEditor || saving) return;
     const state = entryEditor;
+    if (state.kind !== 'profile') syncTimeLimits(form.elements);
+    if (!form.reportValidity()) return;
     const errorMessage = byId('entry-error');
     if (state.photoPending) {
       errorMessage.textContent = 'Wait for the photo to finish loading.';
@@ -863,7 +880,11 @@
   });
   form.addEventListener('change', event => {
     if (event.target.id === 'photo-input') loadPhoto(event.target.files[0]);
+    if (event.target.name === 'date') syncTimeLimits(form.elements);
     if (event.target.name) updateEditorControls();
+  });
+  form.addEventListener('focusin', event => {
+    if (event.target.name === 'date' || event.target.name === 'time') syncTimeLimits(form.elements);
   });
   form.addEventListener('click', event => {
     const button = event.target.closest('button');
@@ -898,7 +919,7 @@
       grid,
       buttons: [...grid.querySelectorAll('button[data-location]')],
       visited: new Set([button]),
-      selected: !selectedLocations.has(button.dataset.location),
+      selected: !locationSelection().has(button.dataset.location),
       last: { x: event.clientX, y: event.clientY },
       active: false
     };
@@ -939,17 +960,11 @@
     }
     const button = event.target.closest('button[data-location]');
     if (!button) return;
-    setLocation(button, !selectedLocations.has(button.dataset.location));
+    setLocation(button, !locationSelection().has(button.dataset.location));
     updateLocationResults();
   });
-  openWeights.addEventListener('click', () => showLocationWeights({ focus: true }));
-  byId('close-location-weights').addEventListener('click', () => {
-    closeLocationWeights();
-    renderRoster();
-    const target = byId('selected-cat-name') || (rosterContent.hidden ? rosterToggle : openWeights);
-    target.focus({ preventScroll: true });
-    target.scrollIntoView({ block: 'nearest' });
-  });
+  openWeights.addEventListener('click', showLocationWeights);
+  findCat.addEventListener('click', closeLocationWeights);
   overview.addEventListener('click', event => {
     const button = event.target.closest('[data-editor]');
     if (button) beginEditor(button.dataset.editor, selectedId, button.id);
@@ -961,11 +976,6 @@
   });
   new ResizeObserver(updateMedicationDisclosure).observe(overview);
   byId('add-cat').addEventListener('click', () => {
-    if (weightSheet.isSaving) return;
-    if (weightSheet.isOpen) {
-      closeLocationWeights();
-      renderRoster();
-    }
     beginEditor('profile', '', 'add-cat');
     if (!editor.hidden) byId('editor-title').scrollIntoView({ block: 'nearest' });
   });
@@ -984,8 +994,9 @@
     data.profiles.forEach(profile => cats.set(profile.id, profile));
     updateLocationFilter();
     renderRoster();
-    locationFilter.disabled = false;
+    locationFilter.disabled = findCat.disabled = openWeights.disabled = false;
     byId('add-cat').disabled = false;
+    if (window.location.hash === '#weight-sheet') showLocationWeights();
   }).catch(error => {
     byId('roster-status').textContent = 'Could not load cats.';
     notice(error.message, true);

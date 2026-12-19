@@ -105,6 +105,9 @@ html { scrollbar-gutter: stable; }
 #toggle-roster[aria-expanded=false] .roster-toggle-icon::after { transform: rotate(-45deg); }
 .is-roster-collapsed .roster-panel { width: fit-content; padding: 0; border: 0; background: transparent; }
 .is-roster-collapsed .roster-heading { min-height: 0; }
+.profile-modes { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px; margin-top: 8px; }
+.profile-modes button { padding-inline: 4px; font-size: 16px; line-height: 1.25; }
+.profile-modes button[aria-pressed=true] { background: var(--teal-soft); border-color: var(--teal); color: var(--teal); }
 #roster-search-field { margin-top: 12px; }
 .roster-location-options, .roster-location-group { padding: 0; border: 0; min-width: 0; margin: 0; }
 .roster-location-options { margin-top: 6px; color: var(--text); }
@@ -203,14 +206,8 @@ html { scrollbar-gutter: stable; }
 .roster-actions { margin-top: 14px; }
 .roster-results:not([hidden]):has(.cat-roster:empty) + .roster-actions { margin-top: 22px; }
 .roster-actions > button { width: 100%; }
-.location-weight-action { display: grid; grid-template-rows: 1fr; opacity: 1; }
-.location-weight-action[inert] { grid-template-rows: 0fr; opacity: 0; }
-.location-weight-action > div { min-height: 0; overflow: clip; }
-#open-location-weights { width: 100%; margin-top: 12px; }
-#open-location-weights:focus-visible { outline-offset: -4px; }
 @media (prefers-reduced-motion: no-preference) {
   .roster-group-actions [data-clear-group] { transition: opacity 150ms ease-out; }
-  .location-weight-action { transition: grid-template-rows 180ms ease-out, opacity 180ms ease-out; }
 }
 .profile-muted { color: var(--muted); margin: 0; }
 .cat-roster {
@@ -291,13 +288,14 @@ html { scrollbar-gutter: stable; }
 .profile-editor form { display: grid; gap: 16px; margin-top: 16px; }
 .profile-form-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px 14px; }
 #profile-editor { container-type: inline-size; }
-.entry-date-fields { grid-template-columns: minmax(0, 1.3fr) minmax(142px, 1fr) minmax(132px, .9fr); }
+.entry-date-fields, .weight-sheet-fields { grid-template-columns: minmax(0, 1.3fr) minmax(148px, 1fr) minmax(148px, .9fr); }
+.profiles-page input[type=time]::-webkit-datetime-edit { padding: 0; }
 @container (width < 450px) {
-  .entry-date-fields { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-  .entry-date-fields .field:first-child { grid-column: 1 / -1; }
+  .entry-date-fields, .weight-sheet-fields { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  :is(.entry-date-fields, .weight-sheet-fields) .field:first-child { grid-column: 1 / -1; }
 }
-@container (width < 300px) {
-  .entry-date-fields { grid-template-columns: minmax(0, 1fr); }
+@container (width < 320px) {
+  .entry-date-fields, .weight-sheet-fields { grid-template-columns: minmax(0, 1fr); }
 }
 .profiles-page select {
   appearance: none;

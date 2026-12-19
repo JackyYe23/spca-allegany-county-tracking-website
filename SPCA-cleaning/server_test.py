@@ -1,10 +1,12 @@
 """Persistence and local API checks; every test uses a disposable database."""
 
 import json
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 import tempfile
 import threading
 import unittest
+from unittest.mock import patch
 from urllib.error import HTTPError
 from urllib.request import Request, urlopen
 
@@ -160,6 +162,17 @@ class ApiTests(unittest.TestCase):
         self.assertEqual(json.loads(self.request(path + '?date=2026-01-02')[1])['entries'], [])
         self.assertEqual(json.loads(self.request('/api/cat-history?cat=sample-poppy')[1])['entries'], saved[:1])
 
+        later = {**poppy, 'id': 'later', 'date': '2026-01-02', 'time': '16:00', 'pounds': 13}
+        earlier = {**later, 'id': 'backdated-on-same-day', 'time': '08:00', 'pounds': 11}
+        for entry in (later, earlier):
+            self.assertEqual(self.request(path, {'entries': [entry]})[0], 200)
+        sheet = json.loads(self.request(path + '?date=2026-01-03')[1])
+        self.assertEqual(sheet['entries'], [])
+        self.assertCountEqual(sheet['latestWeights'], [
+            {'catId': 'sample-poppy', 'date': '2026-01-02', 'pounds': 13, 'ounces': 3},
+            {'catId': 'sample-theo', 'date': '2026-01-01', 'pounds': 8, 'ounces': 0},
+        ])
+
     def test_exact_observation_time_validates_and_sorts_with_older_shifts(self):
         base = {'date': '2026-01-01', 'recordedBy': 'Volunteer', 'kind': 'observation',
                 'observations': {'water': 'Drank water'}, 'cats': [
@@ -173,6 +186,18 @@ class ApiTests(unittest.TestCase):
         entries = json.loads(self.request(path + '?cat=sample-poppy')[1])['entries']
         self.assertEqual([entry['id'] for entry in entries], ['evening', 'morning', 'old'])
         self.assertEqual([entry.get('time') for entry in entries], ['18:42', '08:05', None])
+
+    def test_weight_time_cannot_be_later_than_the_current_eastern_minute(self):
+        weight = {'id': 'weight', 'date': '2026-12-19', 'time': '13:06', 'recordedBy': 'Volunteer',
+                  'kind': 'weight', 'pounds': 8, 'ounces': 0, 'cats': [
+                      {'id': 'sample-poppy', 'sample': {'name': 'Poppy', 'location': 'Room 6'}}]}
+        now = datetime(2026, 12, 19, 13, 5, 29, tzinfo=timezone(timedelta(hours=-5)))
+        with patch('cat_profiles.eastern_now', return_value=now):
+            self.assertEqual(self.request('/api/cat-weights', {'entries': [weight]})[0], 400)
+            self.assertEqual(self.request('/api/cat-history', {'entry': weight})[0], 400)
+            self.assertEqual(self.request('/api/cat-weights', {'entries': [{**weight, 'time': '13:05'}]})[0], 200)
+            earlier = {**weight, 'id': 'earlier', 'date': '2026-12-18', 'time': '23:59'}
+            self.assertEqual(self.request('/api/cat-history', {'entry': earlier})[0], 200)
 
 
 if __name__ == '__main__':

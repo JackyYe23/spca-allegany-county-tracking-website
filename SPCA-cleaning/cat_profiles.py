@@ -22,17 +22,18 @@ OBSERVATION_CHOICES = {
 OBSERVATION_CATEGORIES = {'medical', 'behavioral', 'other'}
 
 
-def eastern_today():
+def eastern_now():
     now = datetime.now(timezone.utc)
     try:
-        return now.astimezone(ZoneInfo('America/New_York')).date()
+        return now.astimezone(ZoneInfo('America/New_York'))
     except ZoneInfoNotFoundError:
         # Windows Python can lack IANA data. Use the current Eastern DST rules.
         march = datetime(now.year, 3, 8, 7, tzinfo=timezone.utc)
         november = datetime(now.year, 11, 1, 6, tzinfo=timezone.utc)
         start = march + timedelta(days=(6 - march.weekday()) % 7)
         end = november + timedelta(days=(6 - november.weekday()) % 7)
-        return (now - timedelta(hours=4 if start <= now < end else 5)).date()
+        offset = timedelta(hours=-4 if start <= now < end else -5)
+        return now.astimezone(timezone(offset))
 
 
 def clean_text(value, limit):
@@ -89,7 +90,7 @@ class CatProfileStore:
         return profile
 
     def save_entry(self, value):
-        entry = self._validated_entry(value)
+        entry = self._validated_entry(value, eastern_now())
         return {'saved': len(self._save_entries([entry]))}
 
     def save_weights(self, values):
@@ -97,7 +98,8 @@ class CatProfileStore:
             not isinstance(value, dict) or value.get('kind') != 'weight' for value in values
         ):
             raise ValueError('Enter at least one weight.')
-        entries = [self._validated_entry(value) for value in values]
+        now = eastern_now()
+        entries = [self._validated_entry(value, now) for value in values]
         ids = {entry['id'] for entry, _ in entries}
         cats = {entry['catId'] for entry, _ in entries}
         sheet = {(entry['date'], entry['recordedBy'], entry.get('time') or entry.get('shift')) for entry, _ in entries}
@@ -106,28 +108,39 @@ class CatProfileStore:
         return self._save_entries(entries)
 
     def weights(self, date_text):
-        self._validated_date(date_text)
+        self._validated_date(date_text, eastern_now().date())
+        entries = []
+        latest = {}
         with self.records.connect() as db:
-            entries = [json.loads(row[0]) for row in db.execute(
-                'SELECT payload FROM cat_history WHERE observed_date = ?', (date_text,))]
-        return [entry for entry in entries if entry['kind'] == 'weight']
+            for (payload,) in db.execute("SELECT payload FROM cat_history WHERE json_extract(payload, '$.kind') = 'weight'"):
+                entry = json.loads(payload)
+                if entry['date'] == date_text:
+                    entries.append(entry)
+                previous = latest.get(entry['catId'])
+                if previous is None or self._entry_order(entry) > self._entry_order(previous):
+                    latest[entry['catId']] = entry
+        return {'entries': entries, 'latestWeights': [
+            {field: entry[field] for field in ('catId', 'date', 'pounds', 'ounces')}
+            for entry in latest.values()
+        ]}
 
     @staticmethod
-    def _validated_date(date_text):
+    def _validated_date(date_text, today):
         try:
             observed = date.fromisoformat(date_text)
         except (ValueError, TypeError):
             raise ValueError('Choose a valid date.') from None
-        if observed.isoformat() != date_text or observed > eastern_today():
+        if observed.isoformat() != date_text or observed > today:
             raise ValueError('Choose today or an earlier date.')
+        return observed
 
-    def _validated_entry(self, value):
+    def _validated_entry(self, value, now):
         if not isinstance(value, dict):
             raise ValueError('Enter an observation, weight, or feeding exception.')
         entry_id = identifier(value.get('id'))
         kind = value.get('kind')
         date_text = value.get('date')
-        self._validated_date(date_text)
+        observed = self._validated_date(date_text, now.date())
         name = clean_text(value.get('recordedBy', ''), 120)
         if not name:
             raise ValueError('Enter your name.')
@@ -140,6 +153,8 @@ class CatProfileStore:
             time_text = value['time']
             if not isinstance(time_text, str) or not re.fullmatch(r'(?:[01][0-9]|2[0-3]):[0-5][0-9]', time_text):
                 raise ValueError('Enter a valid time.')
+            if observed == now.date() and time_text > now.strftime('%H:%M'):
+                raise ValueError('Time cannot be later than the current time.')
             entry['time'] = time_text
         elif value.get('shift') in ('AM', 'PM'):
             entry['shift'] = value['shift']
@@ -224,11 +239,15 @@ class CatProfileStore:
             entry.get('kind') == 'exception' and self._exception_fingerprint(entry) in fingerprints
         )]
         entries.extend(checklist_entries)
+        return sorted(entries, key=self._entry_order, reverse=True)
+
+    @staticmethod
+    def _entry_order(entry):
         # Older entries still sort into their morning or afternoon group without gaining an exact time.
         legacy_order = {'AM': '00:00', 'PM': '12:00'}
-        return sorted(entries, key=lambda entry: (
+        return (
             entry['date'], entry.get('time') or legacy_order.get(entry.get('shift'), ''), entry['recordedAt']
-        ), reverse=True)
+        )
 
     @staticmethod
     def _exception_fingerprint(entry):

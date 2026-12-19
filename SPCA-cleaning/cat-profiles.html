@@ -7,11 +7,11 @@
   <title>Cat Profiles — SPCA Serving Allegany County</title>
   <link rel="icon" href="assets/favicon.ico">
   <link rel="stylesheet" href="styles.css?v=52">
-  <link rel="stylesheet" href="cat-profiles.css?v=113">
-  <link rel="stylesheet" href="weights.css?v=6">
+  <link rel="stylesheet" href="cat-profiles.css?v=114">
+  <link rel="stylesheet" href="weights.css?v=10">
   <script src="care-model.js?v=53" defer></script>
-  <script src="weights.js?v=6" defer></script>
-  <script src="cat-profiles.js?v=77" defer></script>
+  <script src="weights.js?v=9" defer></script>
+  <script src="cat-profiles.js?v=79" defer></script>
 </head>
 <body>
   <a class="skip-link" href="#profiles">Skip to cat profiles</a>
@@ -33,6 +33,10 @@
           </button>
         </div>
         <div id="roster-content">
+          <div class="profile-modes" role="group" aria-label="Cat Profiles workspace">
+            <button type="button" id="show-cat-profiles" aria-pressed="true" disabled>Find Cat</button>
+            <button type="button" id="open-location-weights" aria-pressed="false" disabled>Log Weights</button>
+          </div>
           <svg width="0" height="0" class="location-highlight-defs" aria-hidden="true">
             <defs>
               <filter id="location-highlight-outline" color-interpolation-filters="sRGB">
@@ -70,14 +74,11 @@
               <div id="roster-other" class="roster-location-grid"></div>
             </fieldset>
           </fieldset>
-          <div id="location-weight-action" class="location-weight-action" inert>
-            <div><button type="button" class="primary-button" id="open-location-weights" aria-controls="weight-sheet" aria-expanded="false">Log weights</button></div>
-          </div>
           <div class="roster-results" id="roster-results">
             <ul class="cat-roster" id="cat-roster" aria-label="Cats"></ul>
             <p id="roster-status" class="profile-muted" role="status">Loading cats…</p>
           </div>
-          <div class="roster-actions">
+          <div class="roster-actions" id="roster-actions">
             <button type="button" class="editor-action" id="add-cat" aria-expanded="false" aria-controls="profile-editor" disabled>Add cat <span class="draft-marker" role="img" aria-label="Draft" hidden></span></button>
           </div>
         </div>
@@ -92,7 +93,7 @@
             <h2 id="editor-title" tabindex="-1"></h2>
             <button type="button" id="close-entry">Close</button>
           </div>
-          <form id="profile-form"></form>
+          <form id="profile-form" novalidate></form>
         </section>
         <div id="profile-history-slot">
           <section class="profile-panel profile-history" id="profile-history" aria-labelledby="history-title" hidden>
@@ -122,8 +123,8 @@
         <form class="profile-panel" id="weight-sheet" aria-labelledby="weight-location" novalidate hidden>
           <div class="profile-heading">
             <h2 id="weight-location" tabindex="-1"></h2>
-            <button type="button" id="close-location-weights">Back to cat search</button>
           </div>
+          <p class="profile-muted weight-status" id="weight-empty" hidden>Choose a room or condo to log weights.</p>
           <div class="weight-location-choices" id="weight-location-choices" role="group" aria-label="Locations in this weight sheet" hidden></div>
           <fieldset class="weight-sheet-fields" aria-label="Weigh-in details">
             <label class="field">Your name<input name="recordedBy" required maxlength="120" autocomplete="name"></label>
@@ -186,11 +187,18 @@
         <img class="cat-photo" alt="" width="48" height="48">
         <strong></strong>
       </div>
-      <div class="weight-entry-fields">
-        <label class="field">lb<input name="pounds" type="number" min="0" max="100" step="1" inputmode="numeric"></label>
-        <label class="field">oz<input name="ounces" type="number" min="0" max="15" step="1" inputmode="numeric"></label>
+      <div class="weight-new" role="group">
+        <div class="weight-entry-fields">
+          <label class="field">lb<input name="pounds" type="number" min="0" max="100" step="1" inputmode="numeric"></label>
+          <label class="field">oz<input name="ounces" type="number" min="0" max="15" step="1" inputmode="numeric"></label>
+        </div>
+        <span class="weight-row-status" hidden></span>
       </div>
-      <span class="weight-row-status"></span>
+      <div class="weight-last" role="group" hidden>
+        <strong class="weight-last-value"></strong>
+        <time class="weight-last-date"></time>
+        <span class="weight-last-empty">No weight recorded</span>
+      </div>
     </li>
   </template>
 </body>

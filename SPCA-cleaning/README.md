@@ -12,6 +12,18 @@ python server.py
 
 Open <http://localhost:8767/>. Enter a name, choose locations, check tasks, and click Submit my work. Refresh or reopen the page to review saved progress. Keep the same host and port to recover the same unfinished browser drafts. To choose a different port or record file, use `python server.py --port 8768 --database path/to/records.sqlite3`.
 
+### Cat Profiles demo with Poppy's example history
+
+From the `SPCA-cleaning` folder, run:
+
+```powershell
+python server.py --port 8769 --database ".local-data/cat-profiles-demo.sqlite3"
+```
+
+Open [Cat Profiles on port 8769](http://localhost:8769/cat-profiles.html) and search for **Poppy**. If the demo server is already running, open the page directly.
+
+The server uses one SQLite file for both the checklist and Cat Profiles. The default command opens `.local-data/care-records.sqlite3` on port 8767. The demo command uses a separate file so Poppy's example observations, weights, and feeding exceptions stay separate from regular local records. The example history requires an existing `cat-profiles-demo.sqlite3` file. Files in `.local-data` are local to this checkout and excluded from Git.
+
 ## Current behavior
 
 - A V1 / V2 / V3 comparison switch sits at the upper right of the header. V1 is the current location-selection flow. V2 selects and opens a new room or condo directly from its location button. All selected locations remain in the list, ordered by location number, with only one expanded at a time per group. Location buttons show every selection and can deselect it; location headings expand or minimize the panels. New locations show both Cleaning and Feeding; existing work choices are respected, and either type can be hidden. Work from multiple locations submits together. Versions share the same dated drafts and submitted history, so switching does not discard work or create submissions. The `design=v2` and `design=v3` URL parameters retain the chosen comparison version through refresh. The feeding preview supports all three versions.
